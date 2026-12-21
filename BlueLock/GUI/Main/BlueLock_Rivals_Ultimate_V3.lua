@@ -1531,6 +1531,8 @@ local ricochetBtn: TextButton? = nil
 local pendulumBtn: TextButton? = nil
 local switchbackBtn: TextButton? = nil
 local stratBtn: TextButton? = nil
+local stratOtherBtn: TextButton? = nil
+local goalMirageBtn: TextButton? = nil
 
 local function getGuiParent()
 	return player:WaitForChild("PlayerGui")
@@ -1557,10 +1559,17 @@ local function setButtonsLocked(locked: boolean, activeName: string?)
 		switchbackBtn.AutoButtonColor = not locked
 		switchbackBtn.Text = (locked and activeName == "Switchback") and "Faking..." or "Fake-Out Switch"
 	end
-	if stratBtn and stratBtn.Parent then
-		stratBtn.Active = not locked
-		stratBtn.AutoButtonColor = not locked
-		stratBtn.Text = (locked and activeName == "Strat") and "Sky Drop..." or "Strat Drop"
+	for _, button in ipairs({ stratBtn, stratOtherBtn }) do
+		if button and button.Parent then
+			button.Active = not locked
+			button.AutoButtonColor = not locked
+			button.Text = locked and activeName == "Strat" and "..." or (button == stratBtn and "Self" or "Other")
+		end
+	end
+	if goalMirageBtn and goalMirageBtn.Parent then
+		goalMirageBtn.Active = not locked
+		goalMirageBtn.AutoButtonColor = not locked
+		goalMirageBtn.Text = locked and activeName == "GoalMirage" and "Mirage..." or "Goal Mirage"
 	end
 end
 
@@ -2421,27 +2430,28 @@ local function runFakeOutSwitchback()
 	cleanup(activeBall)
 end
 
--- 5) Stratosphere Drop (fast high-forward launch -> tracks random teammate overhead for 4s -> fast drop)
-local function runStratosphereDrop()
+-- 5) Stratosphere Drop: choose a self-targeted drop or a teammate pass.
+local function runStratosphereDrop(targetMode: string)
 	if isBusy then return end
 	if not hasBall() then
 		showCenterNotice("You Need The Ball For This To Work.")
 		return
 	end
-
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not humanoid or not root then return end
-
+	local targetRoot = targetMode == "Other" and pickRandomTeammateRoot(root.Position) or root
+	if not targetRoot then
+		showCenterNotice("No Teammate Available.")
+		return
+	end
 	isBusy = true
 	setButtonsLocked(true, "Strat")
-
 	local ok, err = pcall(function()
 		playAnim(humanoid, SD_ANIMATION_ID)
 		task.wait(0.5)
 		fireShoot()
-
 		local ball: BasePart?
 		for _ = 1, 30 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
@@ -2450,111 +2460,124 @@ local function runStratosphereDrop()
 		end
 		if not ball then return end
 		activeBall = ball
-
 		setBallCanTouch(ball, false)
-		task.delay(SD_TOUCH_DISABLE, function()
-			if activeBall == ball then
-				setBallCanTouch(ball, true)
-			end
-		end)
-
+		local startPos = ball.Position
 		local look = root.CFrame.LookVector
 		local forward = Vector3.new(look.X, 0, look.Z)
 		forward = forward.Magnitude > 0.01 and forward.Unit or Vector3.new(0, 0, -1)
-
-		local targetRoot = pickRandomTeammateRoot(ball.Position) or root
-		local startPos = ball.Position
-		local skyApex = startPos + forward * SD_LAUNCH_FORWARD + Vector3.new(0, SD_LAUNCH_HEIGHT, 0)
-		local smoothedVel = Vector3.zero
-
-		-- Phase 1: Fast launch high up and slightly forward
-		local launchElapsed = 0
-		while launchElapsed < SD_LAUNCH_DURATION do
-			local dt = RunService.Heartbeat:Wait()
-			launchElapsed += dt
-			ball = findBallPart() or ball
-			activeBall = ball
-
-			local u = math.clamp(launchElapsed / SD_LAUNCH_DURATION, 0, 1)
-			local targetPos = startPos:Lerp(skyApex, u)
-			local desiredVel = (targetPos - ball.Position) / math.max(dt, 1 / 60)
-			smoothedVel = smoothedVel:Lerp(desiredVel * 0.75, math.clamp(dt * 18, 0, 1))
-
-			local bv, bg = ensureMovers(ball)
-			bv.Velocity = smoothedVel
-			if smoothedVel.Magnitude > 2 then
-				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 12, 0, 1))
+		local apex = startPos + forward * 34 + Vector3.new(0, 140, 0)
+		local smoothed = Vector3.zero
+		local function steer(destination: Vector3, duration: number, lift: number?)
+			local elapsed = 0
+			while elapsed < duration and ball and ball.Parent do
+				local dt = RunService.Heartbeat:Wait()
+				elapsed += dt
+				ball = findBallPart() or ball
+				activeBall = ball
+				local desired = (destination - ball.Position) / math.max(duration - elapsed + 0.08, 0.12)
+				if lift then desired += Vector3.new(0, lift * math.sin(math.pi * math.clamp(elapsed / duration, 0, 1)), 0) end
+				smoothed = smoothed:Lerp(desired, math.clamp(dt * 17, 0, 1))
+				local bv, bg = ensureMovers(ball)
+				bv.Velocity = smoothed
+				if smoothed.Magnitude > 2 then bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothed.Unit), math.clamp(dt * 15, 0, 1)) end
 			end
 		end
-
-		-- Phase 2: Track random teammate's character high overhead for 4 seconds
-		local trackElapsed = 0
-		while trackElapsed < SD_TRACK_DURATION do
+		steer(apex, 0.48, 24)
+		local prev = targetRoot.Position
+		local velocity = targetRoot.AssemblyLinearVelocity
+		local elapsed = 0
+		while elapsed < 0.65 and ball and ball.Parent do
 			local dt = RunService.Heartbeat:Wait()
-			trackElapsed += dt
+			elapsed += dt
 			ball = findBallPart() or ball
-			activeBall = ball
-
-			if not targetRoot or not targetRoot.Parent then
-				targetRoot = pickRandomTeammateRoot(ball.Position) or root
-			end
-
-			local hoverPos = targetRoot.Position + Vector3.new(0, SD_TRACK_HEIGHT, 0)
-			local desiredVel = (hoverPos - ball.Position) * 5.5
-			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 14, 0, 1))
-
-			local bv, bg = ensureMovers(ball)
-			bv.Velocity = smoothedVel
-			if smoothedVel.Magnitude > 2 then
-				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 10, 0, 1))
-			end
+			local u = math.clamp(elapsed / 0.65, 0, 1)
+			local predicted = targetRoot.Position + velocity * (0.3 + u * 0.35)
+			local fakePoint = startPos:Lerp(predicted, u) + Vector3.new(0, 20 * math.sin(math.pi * u), 0)
+			local desired = (fakePoint - ball.Position) / math.max(0.16, 0.65 - elapsed)
+			smoothed = smoothed:Lerp(desired, math.clamp(dt * 19, 0, 1))
+			local bv, bg = ensureMovers(ball); bv.Velocity = smoothed
+			if smoothed.Magnitude > 2 then bg.CFrame = CFrame.lookAt(ball.Position, ball.Position + smoothed.Unit) end
 		end
-
-		-- Phase 3: Drop fast onto predicted teammate position while still auto-tracking
 		local dropElapsed = 0
-		local prevTargetPos = targetRoot.Position
-		local smoothedTargetVel = targetRoot.AssemblyLinearVelocity
-
-		while dropElapsed < SD_DROP_DURATION do
-			local dt = RunService.Heartbeat:Wait()
-			dropElapsed += dt
+		while dropElapsed < 0.55 and ball and ball.Parent do
+			local dt = RunService.Heartbeat:Wait(); dropElapsed += dt
 			ball = findBallPart() or ball
-			activeBall = ball
-
-			if hasBall() then break end
-
-			local safeDt = math.max(dt, 1 / 60)
-			local rawVel = targetRoot.AssemblyLinearVelocity
-			if rawVel.Magnitude < 0.5 then
-				rawVel = (targetRoot.Position - prevTargetPos) / safeDt
-			end
-			prevTargetPos = targetRoot.Position
-			smoothedTargetVel = smoothedTargetVel:Lerp(rawVel, math.clamp(dt * 10, 0, 1))
-
-			local u = math.clamp(dropElapsed / SD_DROP_DURATION, 0, 1)
-			local predictedTarget = getPredictedRootPosition(targetRoot, smoothedTargetVel, u, SD_PREDICTION_LEAD, SD_MAX_PREDICTION)
-			local toTarget = predictedTarget - ball.Position
-			local desiredVel = toTarget / math.max(SD_DROP_DURATION * (1 - 0.55 * u), 0.14)
-			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 22, 0, 1))
-
-			local bv, bg = ensureMovers(ball)
-			bv.Velocity = smoothedVel
-			if smoothedVel.Magnitude > 2 then
-				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 16, 0, 1))
-			end
-
-			if toTarget.Magnitude < 4.5 then
-				break
-			end
+			if targetMode == "Other" and (not targetRoot.Parent) then targetRoot = pickRandomTeammateRoot(ball.Position) or root end
+			local raw = targetRoot.AssemblyLinearVelocity
+			velocity = velocity:Lerp(raw, math.clamp(dt * 10, 0, 1))
+			local predicted = targetRoot.Position + velocity * 0.32
+			local desired = (predicted - ball.Position) / math.max(0.12, 0.55 - dropElapsed)
+			smoothed = smoothed:Lerp(desired, math.clamp(dt * 23, 0, 1))
+			local bv, bg = ensureMovers(ball); bv.Velocity = smoothed
+			if smoothed.Magnitude > 2 then bg.CFrame = CFrame.lookAt(ball.Position, ball.Position + smoothed.Unit) end
+			if (predicted - ball.Position).Magnitude < 4 then break end
 		end
 	end)
-
-	if not ok then
-		warn("[StratosphereDrop] Error:", err)
-	end
+	if not ok then warn("[StratosphereDrop] Error:", err) end
 	cleanup(activeBall)
 end
 
+-- 6) Goal Mirage: own-goal fake, rapid side-to-side feint, high S-curve, then a random corner dive.
+local function runGoalMirage()
+	if isBusy then return end
+	if not hasBall() then showCenterNotice("You Need The Ball For This To Work."); return end
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local goal = getEnemyGoalPosition()
+	if not humanoid or not root or not goal then showCenterNotice("Enemy Goal Not Found."); return end
+	local goals = workspace:FindFirstChild("Goals")
+	local ownGoalName = player.Team and (player.Team.Name == "Home" and "Away" or player.Team.Name == "Away" and "Home") or ""
+	local ownGoal = goals and getGoalPosition(goals:FindFirstChild(ownGoalName))
+	if not ownGoal then ownGoal = root.Position - root.CFrame.LookVector * 100 end
+	isBusy = true
+	setButtonsLocked(true, "GoalMirage")
+	local ok, err = pcall(function()
+		playAnim(humanoid, FS_ANIMATION_ID); task.wait(0.45); fireShoot()
+		local ball: BasePart?
+		for _ = 1, 30 do ball = extractBasePart(workspace:FindFirstChild(BALL_NAME)); if ball then break end; task.wait(0.05) end
+		if not ball then return end
+		activeBall = ball; setBallCanTouch(ball, false)
+		local start = ball.Position
+		local flat = Vector3.new(goal.X - start.X, 0, goal.Z - start.Z)
+		if flat.Magnitude < 1 then return end
+		local forward = flat.Unit
+		local right = Vector3.new(-forward.Z, 0, forward.X)
+		local side = math.random(0, 1) == 0 and -1 or 1
+		local nearGoal = Vector3.new(goal.X, goal.Y + 2, goal.Z) - forward * 50
+		local smoothed = Vector3.zero
+		local function moveTo(dest: Vector3, duration: number, bend: number?, lift: number?)
+			local elapsed = 0
+			while elapsed < duration and ball and ball.Parent do
+				local dt = RunService.Heartbeat:Wait(); elapsed += dt
+				ball = findBallPart() or ball; activeBall = ball
+				local u = math.clamp(elapsed / duration, 0, 1)
+				local curve = (bend or 0) * math.sin(math.pi * u)
+				local arc = (lift or 0) * math.sin(math.pi * u)
+				local point = start:Lerp(dest, u) + right * curve + Vector3.new(0, arc, 0)
+				local desired = (point - ball.Position) / math.max(dt, 1 / 60)
+				smoothed = smoothed:Lerp(desired, math.clamp(dt * 21, 0, 1))
+				local bv, bg = ensureMovers(ball); bv.Velocity = smoothed
+				if smoothed.Magnitude > 2 then bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothed.Unit), math.clamp(dt * 18, 0, 1)) end
+			end
+			start = dest
+		end
+		-- Quick rise, then sell the own-goal direction before snapping back.
+		moveTo(start + forward * 18 + Vector3.new(0, 78, 0), 0.38, -18, 8)
+		moveTo(Vector3.new(ownGoal.X, ownGoal.Y + 8, ownGoal.Z) + right * 8, 0.42, 14, 0)
+		-- Fast left-right wall feint, staged roughly 50 studs from the enemy goal.
+		moveTo(nearGoal + right * 25 + Vector3.new(0, 18, 0), 0.19, -12, 0)
+		moveTo(nearGoal - right * 25 + Vector3.new(0, 30, 0), 0.19, 12, 0)
+		moveTo(nearGoal + right * 8 + Vector3.new(0, 48, 0), 0.25, -16, 12)
+		-- S-shaped climb toward the goal, then sharply dive to a randomized net corner.
+		local highPoint = nearGoal + forward * 25 + right * (side * 18) + Vector3.new(0, 88, 0)
+		moveTo(highPoint, 0.52, side * 34, 24)
+		local corner = Vector3.new(goal.X, goal.Y + 3, goal.Z) + right * (side * 11) - forward * 3
+		moveTo(corner, 0.38, -side * 22, -28)
+	end)
+	if not ok then warn("[GoalMirage] Error:", err) end
+	cleanup(activeBall)
+end
 
 -- Compact, individually-toggleable buttons for the Custom Skills tab.
 local abilityGui: ScreenGui? = nil
@@ -2602,6 +2625,14 @@ local abilitySpecs = {
         color = Color3.fromRGB(120, 255, 170),
         fn = runStratosphereDrop,
     },
+    {
+        key = "GoalMirage",
+        toggle = "SkillGoalMirage",
+        text = "Goal Mirage",
+        name = "GoalMirageButton",
+        color = Color3.fromRGB(255, 220, 90),
+        fn = runGoalMirage,
+    },
 }
 
 local function ensureAbilityGui()
@@ -2638,42 +2669,39 @@ local function ensureAbilityGui()
     layout.Parent = abilityHolder
 
     for index, spec in ipairs(abilitySpecs) do
-        local btn = Instance.new("TextButton")
-        btn.Name = spec.name
-        btn.LayoutOrder = index
-        btn.Size = UDim2.new(1, -6, 0, 32)
-        btn.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
-        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        btn.Font = Enum.Font.GothamSemibold
-        btn.TextSize = 12
-        btn.TextWrapped = false
-        btn.TextTruncate = Enum.TextTruncate.AtEnd
-        btn.Text = spec.text
-        btn.Visible = false
-        btn.Parent = abilityHolder
-
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 7)
-        corner.Parent = btn
-
-        local stroke = Instance.new("UIStroke")
-        stroke.Color = spec.color
-        stroke.Thickness = 1.5
-        stroke.Parent = btn
-
-        btn.Activated:Connect(function()
-            task.spawn(spec.fn)
-        end)
-
-        abilityButtons[spec.key] = btn
-        spec.assign = function(button)
-            if spec.key == "Mirage" then mirageBtn = button end
-            if spec.key == "Ricochet" then ricochetBtn = button end
-            if spec.key == "Pendulum" then pendulumBtn = button end
-            if spec.key == "Switchback" then switchbackBtn = button end
-            if spec.key == "Strat" then stratBtn = button end
+        if spec.key == "Strat" then
+            local wrap = Instance.new("Frame")
+            wrap.Name = spec.name; wrap.LayoutOrder = index; wrap.Size = UDim2.new(1, -6, 0, 52)
+            wrap.BackgroundColor3 = Color3.fromRGB(25, 25, 35); wrap.Visible = false; wrap.Parent = abilityHolder
+            Instance.new("UICorner", wrap).CornerRadius = UDim.new(0, 7)
+            local stroke = Instance.new("UIStroke", wrap); stroke.Color = spec.color; stroke.Thickness = 1.5
+            local title = Instance.new("TextLabel", wrap)
+            title.Name = "AbilityName"; title.Size = UDim2.new(1, 0, 0, 22); title.BackgroundTransparency = 1
+            title.Text = "Stratosphere Drop"; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamSemibold; title.TextSize = 11
+            local divider = Instance.new("Frame", wrap); divider.Size = UDim2.new(0, 1, 0, 23); divider.Position = UDim2.new(0.5, 0, 0, 25); divider.BackgroundColor3 = Color3.fromRGB(90,90,105); divider.BorderSizePixel = 0
+            local selfBtn = Instance.new("TextButton", wrap); selfBtn.Name = "SelfButton"; selfBtn.Position = UDim2.new(0, 2, 0, 25); selfBtn.Size = UDim2.new(0.5, -3, 0, 24)
+            local otherBtn = Instance.new("TextButton", wrap); otherBtn.Name = "OtherButton"; otherBtn.Position = UDim2.new(0.5, 1, 0, 25); otherBtn.Size = UDim2.new(0.5, -3, 0, 24)
+            for _, b in ipairs({selfBtn, otherBtn}) do b.BackgroundTransparency = 1; b.TextColor3 = Color3.new(1,1,1); b.Font = Enum.Font.GothamBold; b.TextSize = 11; b.AutoButtonColor = true end
+            selfBtn.Text = "Self"; otherBtn.Text = "Other"
+            selfBtn.Activated:Connect(function() task.spawn(runStratosphereDrop, "Self") end)
+            otherBtn.Activated:Connect(function() task.spawn(runStratosphereDrop, "Other") end)
+            abilityButtons[spec.key] = wrap; stratBtn = selfBtn; stratOtherBtn = otherBtn
+        else
+            local btn = Instance.new("TextButton")
+            btn.Name = spec.name; btn.LayoutOrder = index; btn.Size = UDim2.new(1, -6, 0, 32)
+            btn.BackgroundColor3 = Color3.fromRGB(25, 25, 35); btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            btn.Font = Enum.Font.GothamSemibold; btn.TextSize = 12; btn.TextWrapped = false
+            btn.TextTruncate = Enum.TextTruncate.AtEnd; btn.Text = spec.text; btn.Visible = false; btn.Parent = abilityHolder
+            local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 7); corner.Parent = btn
+            local stroke = Instance.new("UIStroke"); stroke.Color = spec.color; stroke.Thickness = 1.5; stroke.Parent = btn
+            btn.Activated:Connect(function() task.spawn(spec.fn) end)
+            abilityButtons[spec.key] = btn
+            if spec.key == "GoalMirage" then goalMirageBtn = btn end
+            if spec.key == "Mirage" then mirageBtn = btn end
+            if spec.key == "Ricochet" then ricochetBtn = btn end
+            if spec.key == "Pendulum" then pendulumBtn = btn end
+            if spec.key == "Switchback" then switchbackBtn = btn end
         end
-        spec.assign(btn)
     end
 end
 
@@ -2736,6 +2764,14 @@ SkillsGroup:AddToggle("SkillStratosphereDrop", {
     Default = false,
     Callback = function(value)
         setAbilityButtonVisible("Strat", value)
+    end,
+})
+
+SkillsGroup:AddToggle("SkillGoalMirage", {
+    Text = "Goal Mirage Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("GoalMirage", value)
     end,
 })
 
