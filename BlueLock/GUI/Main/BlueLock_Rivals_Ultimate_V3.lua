@@ -2430,28 +2430,35 @@ local function runFakeOutSwitchback()
 	cleanup(activeBall)
 end
 
--- 5) Stratosphere Drop: choose a self-targeted drop or a teammate pass.
-local function runStratosphereDrop(targetMode: string)
+-- 5) Stratosphere Drop (fast high-forward launch -> tracks teammate or self overhead for 4s -> fast drop)
+local function runStratosphereDrop(targetMode: string?)
 	if isBusy then return end
 	if not hasBall() then
 		showCenterNotice("You Need The Ball For This To Work.")
 		return
 	end
+
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not humanoid or not root then return end
-	local targetRoot = targetMode == "Other" and pickRandomTeammateRoot(root.Position) or root
-	if not targetRoot then
-		showCenterNotice("No Teammate Available.")
-		return
+
+	if targetMode == "Other" then
+		local randomTeammate = pickRandomTeammateRoot(root.Position)
+		if not randomTeammate then
+			showCenterNotice("No Teammate Available.")
+			return
+		end
 	end
+
 	isBusy = true
 	setButtonsLocked(true, "Strat")
+
 	local ok, err = pcall(function()
 		playAnim(humanoid, SD_ANIMATION_ID)
 		task.wait(0.5)
 		fireShoot()
+
 		local ball: BasePart?
 		for _ = 1, 30 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
@@ -2460,60 +2467,108 @@ local function runStratosphereDrop(targetMode: string)
 		end
 		if not ball then return end
 		activeBall = ball
+
 		setBallCanTouch(ball, false)
-		local startPos = ball.Position
+		task.delay(SD_TOUCH_DISABLE, function()
+			if activeBall == ball then
+				setBallCanTouch(ball, true)
+			end
+		end)
+
 		local look = root.CFrame.LookVector
 		local forward = Vector3.new(look.X, 0, look.Z)
 		forward = forward.Magnitude > 0.01 and forward.Unit or Vector3.new(0, 0, -1)
-		local apex = startPos + forward * 34 + Vector3.new(0, 140, 0)
-		local smoothed = Vector3.zero
-		local function steer(destination: Vector3, duration: number, lift: number?)
-			local elapsed = 0
-			while elapsed < duration and ball and ball.Parent do
-				local dt = RunService.Heartbeat:Wait()
-				elapsed += dt
-				ball = findBallPart() or ball
-				activeBall = ball
-				local desired = (destination - ball.Position) / math.max(duration - elapsed + 0.08, 0.12)
-				if lift then desired += Vector3.new(0, lift * math.sin(math.pi * math.clamp(elapsed / duration, 0, 1)), 0) end
-				smoothed = smoothed:Lerp(desired, math.clamp(dt * 17, 0, 1))
-				local bv, bg = ensureMovers(ball)
-				bv.Velocity = smoothed
-				if smoothed.Magnitude > 2 then bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothed.Unit), math.clamp(dt * 15, 0, 1)) end
+
+		local targetRoot = (targetMode == "Other" and pickRandomTeammateRoot(ball.Position)) or root
+		local startPos = ball.Position
+		local skyApex = startPos + forward * SD_LAUNCH_FORWARD + Vector3.new(0, SD_LAUNCH_HEIGHT, 0)
+		local smoothedVel = Vector3.zero
+
+		-- Phase 1: Fast launch high up and slightly forward
+		local launchElapsed = 0
+		while launchElapsed < SD_LAUNCH_DURATION do
+			local dt = RunService.Heartbeat:Wait()
+			launchElapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(launchElapsed / SD_LAUNCH_DURATION, 0, 1)
+			local targetPos = startPos:Lerp(skyApex, u)
+			local desiredVel = (targetPos - ball.Position) / math.max(dt, 1 / 60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.75, math.clamp(dt * 18, 0, 1))
+
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 12, 0, 1))
 			end
 		end
-		steer(apex, 0.48, 24)
-		local prev = targetRoot.Position
-		local velocity = targetRoot.AssemblyLinearVelocity
-		local elapsed = 0
-		while elapsed < 0.65 and ball and ball.Parent do
+
+		-- Phase 2: Track target character high overhead for 4 seconds
+		local trackElapsed = 0
+		while trackElapsed < SD_TRACK_DURATION do
 			local dt = RunService.Heartbeat:Wait()
-			elapsed += dt
+			trackElapsed += dt
 			ball = findBallPart() or ball
-			local u = math.clamp(elapsed / 0.65, 0, 1)
-			local predicted = targetRoot.Position + velocity * (0.3 + u * 0.35)
-			local fakePoint = startPos:Lerp(predicted, u) + Vector3.new(0, 20 * math.sin(math.pi * u), 0)
-			local desired = (fakePoint - ball.Position) / math.max(0.16, 0.65 - elapsed)
-			smoothed = smoothed:Lerp(desired, math.clamp(dt * 19, 0, 1))
-			local bv, bg = ensureMovers(ball); bv.Velocity = smoothed
-			if smoothed.Magnitude > 2 then bg.CFrame = CFrame.lookAt(ball.Position, ball.Position + smoothed.Unit) end
+			activeBall = ball
+
+			if targetMode == "Other" and (not targetRoot or not targetRoot.Parent) then
+				targetRoot = pickRandomTeammateRoot(ball.Position) or root
+			end
+
+			local hoverPos = targetRoot.Position + Vector3.new(0, SD_TRACK_HEIGHT, 0)
+			local desiredVel = (hoverPos - ball.Position) * 5.5
+			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 14, 0, 1))
+
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 10, 0, 1))
+			end
 		end
+
+		-- Phase 3: Drop fast onto predicted position while still auto-tracking
 		local dropElapsed = 0
-		while dropElapsed < 0.55 and ball and ball.Parent do
-			local dt = RunService.Heartbeat:Wait(); dropElapsed += dt
+		local prevTargetPos = targetRoot.Position
+		local smoothedTargetVel = targetRoot.AssemblyLinearVelocity
+
+		while dropElapsed < SD_DROP_DURATION do
+			local dt = RunService.Heartbeat:Wait()
+			dropElapsed += dt
 			ball = findBallPart() or ball
-			if targetMode == "Other" and (not targetRoot.Parent) then targetRoot = pickRandomTeammateRoot(ball.Position) or root end
-			local raw = targetRoot.AssemblyLinearVelocity
-			velocity = velocity:Lerp(raw, math.clamp(dt * 10, 0, 1))
-			local predicted = targetRoot.Position + velocity * 0.32
-			local desired = (predicted - ball.Position) / math.max(0.12, 0.55 - dropElapsed)
-			smoothed = smoothed:Lerp(desired, math.clamp(dt * 23, 0, 1))
-			local bv, bg = ensureMovers(ball); bv.Velocity = smoothed
-			if smoothed.Magnitude > 2 then bg.CFrame = CFrame.lookAt(ball.Position, ball.Position + smoothed.Unit) end
-			if (predicted - ball.Position).Magnitude < 4 then break end
+			activeBall = ball
+
+			if hasBall() then break end
+
+			local safeDt = math.max(dt, 1 / 60)
+			local rawVel = targetRoot.AssemblyLinearVelocity
+			if rawVel.Magnitude < 0.5 then
+				rawVel = (targetRoot.Position - prevTargetPos) / safeDt
+			end
+			prevTargetPos = targetRoot.Position
+			smoothedTargetVel = smoothedTargetVel:Lerp(rawVel, math.clamp(dt * 10, 0, 1))
+
+			local u = math.clamp(dropElapsed / SD_DROP_DURATION, 0, 1)
+			local predictedTarget = getPredictedRootPosition(targetRoot, smoothedTargetVel, u, SD_PREDICTION_LEAD, SD_MAX_PREDICTION)
+			local toTarget = predictedTarget - ball.Position
+			local desiredVel = toTarget / math.max(SD_DROP_DURATION * (1 - 0.55 * u), 0.14)
+			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 22, 0, 1))
+
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 16, 0, 1))
+			end
+
+			if toTarget.Magnitude < 4.5 then
+				break
+			end
 		end
 	end)
-	if not ok then warn("[StratosphereDrop] Error:", err) end
+
+	if not ok then
+		warn("[StratosphereDrop] Error:", err)
+	end
 	cleanup(activeBall)
 end
 
@@ -2563,17 +2618,25 @@ local function runGoalMirage()
 			start = dest
 		end
 		-- Quick rise, then sell the own-goal direction before snapping back.
-		moveTo(start + forward * 18 + Vector3.new(0, 78, 0), 0.38, -18, 8)
-		moveTo(Vector3.new(ownGoal.X, ownGoal.Y + 8, ownGoal.Z) + right * 8, 0.42, 14, 0)
-		-- Fast left-right wall feint, staged roughly 50 studs from the enemy goal.
-		moveTo(nearGoal + right * 25 + Vector3.new(0, 18, 0), 0.19, -12, 0)
-		moveTo(nearGoal - right * 25 + Vector3.new(0, 30, 0), 0.19, 12, 0)
-		moveTo(nearGoal + right * 8 + Vector3.new(0, 48, 0), 0.25, -16, 12)
-		-- S-shaped climb toward the goal, then sharply dive to a randomized net corner.
-		local highPoint = nearGoal + forward * 25 + right * (side * 18) + Vector3.new(0, 88, 0)
-		moveTo(highPoint, 0.52, side * 34, 24)
-		local corner = Vector3.new(goal.X, goal.Y + 3, goal.Z) + right * (side * 11) - forward * 3
-		moveTo(corner, 0.38, -side * 22, -28)
+		-- Fast upward curve, then own-goal reverse fake (~2.7s)
+		moveTo(start + forward * 22 + Vector3.new(0, 92, 0), 0.95, -20, 14)
+		moveTo(Vector3.new(ownGoal.X, ownGoal.Y + 14, ownGoal.Z) + right * 12, 1.75, 18, 6)
+
+		-- Rapid left-right wall feints ~50 studs from the enemy goal (~2.0s)
+		moveTo(nearGoal + right * 28 + Vector3.new(0, 24, 0), 0.55, -14, 4)
+		moveTo(nearGoal - right * 28 + Vector3.new(0, 28, 0), 0.45, 16, 4)
+		moveTo(nearGoal + right * 28 + Vector3.new(0, 34, 0), 0.45, -16, 6)
+		moveTo(nearGoal - right * 14 + Vector3.new(0, 50, 0), 0.55, 12, 8)
+
+		-- S-curve climb toward ~30 studs out, then downward curve to a random post (~3.6s)
+		local thirtyStuds = Vector3.new(goal.X, goal.Y + 2, goal.Z) - forward * 30
+		local sUp = thirtyStuds + right * (-side * 24) + Vector3.new(0, 82, 0)
+		local sPeak = Vector3.new(goal.X, goal.Y + 2, goal.Z) - forward * 16 + right * (side * 26) + Vector3.new(0, 102, 0)
+		moveTo(sUp, 1.3, -side * 28, 20)
+		moveTo(sPeak, 1.2, side * 26, 16)
+
+		local corner = Vector3.new(goal.X, goal.Y + 3, goal.Z) + right * (side * 11) - forward * 2
+		moveTo(corner, 1.1, -side * 30, -48)
 	end)
 	if not ok then warn("[GoalMirage] Error:", err) end
 	cleanup(activeBall)
