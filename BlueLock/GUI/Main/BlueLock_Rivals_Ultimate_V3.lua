@@ -1559,7 +1559,7 @@ LocalPlayerGroup:AddButton({
 })
 
 --==================================================
--- AUTO DIVE (FIXED)
+-- AUTO DIVE (SNAPPY REFLEX DIVE)
 --==================================================
 
 local AutoDiveConnection = nil
@@ -1570,216 +1570,248 @@ local AutoDiveActiveUntil = 0
 local AutoDiveTarget = nil
 local AutoDiveBallPart = nil
 local AutoDiveAnimationTrack = nil
+local AutoDiveBurstApplied = false
 
-local AUTO_DIVE_MAX_RANGE = 38
-local AUTO_DIVE_TRIGGER_RANGE = 24
-local AUTO_DIVE_SPEED = 56
-local AUTO_DIVE_MAX_TIME = 0.85
+local AUTO_DIVE_MAX_RANGE = 26       -- Don't chase shots from midfield
+local AUTO_DIVE_TRIGGER_RANGE = 16   -- Tighter reflex window
+local AUTO_DIVE_BURST_SPEED = 78     -- Fast horizontal dive snap
+local AUTO_DIVE_MIN_SPEED = 24       -- Keeps short saves crisp
+local AUTO_DIVE_HOP_VELOCITY = 22    -- Slight upward pop to meet rising/mid balls
+local AUTO_DIVE_MAX_TIME = 0.42      -- Short, punchy dive duration
+local AUTO_DIVE_COOLDOWN = 0.35      -- Quick reset between dives
 local AUTO_DIVE_MIN_APPROACH = 0.15
-local AUTO_DIVE_REQUIRE_GK_STATE = true -- Set false if your game doesn't use Values.Goalie / IsInPenalty
+local AUTO_DIVE_REQUIRE_GK_STATE = true
 
 local function GetAutoDiveState()
-    local charFolder = Workspace:FindFirstChild(Player.Name)
-    local values = (charFolder and charFolder:FindFirstChild("Values"))
-        or (Player.Character and Player.Character:FindFirstChild("Values"))
-        or Player:FindFirstChild("Values")
+	local charFolder = Workspace:FindFirstChild(Player.Name)
+	local values = (charFolder and charFolder:FindFirstChild("Values"))
+		or (Player.Character and Player.Character:FindFirstChild("Values"))
+		or Player:FindFirstChild("Values")
 
-    if not values then
-        return false, not AUTO_DIVE_REQUIRE_GK_STATE, not AUTO_DIVE_REQUIRE_GK_STATE
-    end
+	if not values then
+		return false, not AUTO_DIVE_REQUIRE_GK_STATE, not AUTO_DIVE_REQUIRE_GK_STATE
+	end
 
-    local hasBall = values:FindFirstChild("HasBall")
-    local goalie = values:FindFirstChild("Goalie")
-    local penalty = values:FindFirstChild("IsInPenalty")
+	local hasBall = values:FindFirstChild("HasBall")
+	local goalie = values:FindFirstChild("Goalie")
+	local penalty = values:FindFirstChild("IsInPenalty")
 
-    local hb = hasBall and hasBall.Value == true or false
-    local gk = AUTO_DIVE_REQUIRE_GK_STATE and (goalie and goalie.Value == true or false) or true
-    local pen = AUTO_DIVE_REQUIRE_GK_STATE and (penalty and penalty.Value == true or false) or true
-    return hb, gk, pen
+	local hb = hasBall and hasBall.Value == true or false
+	local gk = AUTO_DIVE_REQUIRE_GK_STATE and (goalie and goalie.Value == true or false) or true
+	local pen = AUTO_DIVE_REQUIRE_GK_STATE and (penalty and penalty.Value == true or false) or true
+	return hb, gk, pen
 end
 
 local function GetAutoDiveFootball()
-    local football = Workspace:FindFirstChild("Football")
-    if not football then
-        for _, player in ipairs(Players:GetPlayers()) do
-            local character = player.Character
-            local found = character and character:FindFirstChild("Football", true)
-            if found then
-                football = found
-                break
-            end
-        end
-    end
-    if not football then return nil, nil end
+	local football = Workspace:FindFirstChild("Football")
+	if not football then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local character = plr.Character
+			local found = character and character:FindFirstChild("Football", true)
+			if found then
+				football = found
+				break
+			end
+		end
+	end
+	if not football then return nil, nil end
 
-    local part = (football:IsA("Model") and football:FindFirstChild("Hitbox", true))
-        or (football:IsA("BasePart") and football)
-        or football.PrimaryPart
-        or football:FindFirstChildWhichIsA("BasePart", true)
+	local part = (football:IsA("Model") and football:FindFirstChild("Hitbox", true))
+		or (football:IsA("BasePart") and football)
+		or football.PrimaryPart
+		or football:FindFirstChildWhichIsA("BasePart", true)
 
-    if part and part:IsA("BasePart") and part:IsDescendantOf(Workspace) then
-        return football, part
-    end
-    return nil, nil
+	if part and part:IsA("BasePart") and part:IsDescendantOf(Workspace) then
+		return football, part
+	end
+	return nil, nil
 end
 
+-- Short, ball-touching intercept (low gravity compensation so it stays on the ball)
 local function GetPredictedIntercept(ballPart, root)
-    local pos = ballPart.Position
-    local vel = ballPart.AssemblyLinearVelocity
-    local speed = vel.Magnitude
-    if speed < 2 then
-        return pos, 0
-    end
+	local pos = ballPart.Position
+	local vel = ballPart.AssemblyLinearVelocity
+	local speed = vel.Magnitude
+	if speed < 2 then
+		return pos, 0
+	end
 
-    local relative = pos - root.Position
-    local t = math.clamp(-relative:Dot(vel) / (speed * speed), 0.05, 0.75)
-    local predicted = pos + vel * t + Vector3.new(0, -0.5 * Workspace.Gravity * GRAVITY_SCALE * t * t, 0)
-    return predicted, t
+	local relative = pos - root.Position
+	local t = math.clamp(-relative:Dot(vel) / (speed * speed), 0.04, 0.32)
+	local gravScale = (type(GRAVITY_SCALE) == "number") and GRAVITY_SCALE or 0.45
+	local predicted = pos + vel * t + Vector3.new(0, -0.35 * Workspace.Gravity * gravScale * t * t, 0)
+	return predicted, t
 end
 
 local function PlayDiveAnimation(humanoid, root, ballPart)
-    local localBall = root.CFrame:PointToObjectSpace(ballPart.Position)
-    local animationId
-    if math.abs(localBall.X) > math.abs(localBall.Z) * 0.65 then
-        animationId = localBall.X > 0 and "18694492159" or "18694489186"
-    else
-        animationId = "18694494525"
-    end
+	local localBall = root.CFrame:PointToObjectSpace(ballPart.Position)
+	local animationId
+	if math.abs(localBall.X) > math.abs(localBall.Z) * 0.65 then
+		animationId = localBall.X > 0 and "18694492159" or "18694489186"
+	else
+		animationId = "18694494525"
+	end
 
-    local animator = humanoid:FindFirstChildOfClass("Animator")
-    if not animator then
-        animator = Instance.new("Animator")
-        animator.Parent = humanoid
-    end
+	local animator = humanoid:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = humanoid
+	end
 
-    local animation = Instance.new("Animation")
-    animation.AnimationId = "rbxassetid://" .. animationId
-    local ok, track = pcall(function()
-        return animator:LoadAnimation(animation)
-    end)
-    if ok and track then
-        track:Play(0.06, 1, 1)
-        return track
-    end
-    return nil
+	local animation = Instance.new("Animation")
+	animation.AnimationId = "rbxassetid://" .. animationId
+	local ok, track = pcall(function()
+		return animator:LoadAnimation(animation)
+	end)
+	if ok and track then
+		track:Play(0.02, 1, 1.35)
+		return track
+	end
+	return nil
 end
 
 local function FireDiveRemote()
-    pcall(function()
-        local services = ReplicatedStorage:FindFirstChild("Packages")
-        services = services and services:FindFirstChild("Knit")
-        services = services and services:FindFirstChild("Services")
-        local ballService = services and services:FindFirstChild("BallService")
-        local re = ballService and ballService:FindFirstChild("RE")
-        local dive = re and re:FindFirstChild("Dive")
-        if dive and dive:IsA("RemoteEvent") then
-            dive:FireServer()
-        end
-    end)
+	pcall(function()
+		local services = ReplicatedStorage:FindFirstChild("Packages")
+		services = services and services:FindFirstChild("Knit")
+		services = services and services:FindFirstChild("Services")
+		local ballService = services and services:FindFirstChild("BallService")
+		local re = ballService and ballService:FindFirstChild("RE")
+		local dive = re and re:FindFirstChild("Dive")
+		if dive and dive:IsA("RemoteEvent") then
+			dive:FireServer()
+		end
+	end)
+end
+
+local function ApplyDiveVelocity(root, targetPos, isFirstFrame)
+	local delta = targetPos - root.Position
+	local flat = Vector3.new(delta.X, 0, delta.Z)
+	local dist = flat.Magnitude
+	if dist < 0.35 then
+		return
+	end
+
+	local dir = flat.Unit
+	-- Near-instant snap on frame 1, then tight guidance to stay on the ball
+	local speed = isFirstFrame
+		and math.clamp(dist * 9.5, AUTO_DIVE_MIN_SPEED, AUTO_DIVE_BURST_SPEED)
+		or math.clamp(dist * 6.5, AUTO_DIVE_MIN_SPEED * 0.7, AUTO_DIVE_BURST_SPEED * 0.85)
+
+	local verticalVel = root.AssemblyLinearVelocity.Y
+	if isFirstFrame then
+		local heightDiff = math.clamp((targetPos.Y - root.Position.Y) * 1.4, 6, AUTO_DIVE_HOP_VELOCITY)
+		verticalVel = math.max(verticalVel, heightDiff)
+	elseif targetPos.Y > root.Position.Y + 1.5 and verticalVel < 8 then
+		verticalVel = math.min(verticalVel + 4, 14)
+	end
+
+	root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, verticalVel, dir.Z * speed)
 end
 
 local function StopAutoDive()
-    if AutoDiveConnection then AutoDiveConnection:Disconnect(); AutoDiveConnection = nil end
-    if AutoDiveCharacterConnection then AutoDiveCharacterConnection:Disconnect(); AutoDiveCharacterConnection = nil end
-    AutoDiveBusy = false
-    AutoDiveTarget = nil
-    AutoDiveBallPart = nil
-    if AutoDiveAnimationTrack then
-        pcall(function() AutoDiveAnimationTrack:Stop(0.1) end)
-        AutoDiveAnimationTrack = nil
-    end
+	if AutoDiveConnection then AutoDiveConnection:Disconnect(); AutoDiveConnection = nil end
+	if AutoDiveCharacterConnection then AutoDiveCharacterConnection:Disconnect(); AutoDiveCharacterConnection = nil end
+	AutoDiveBusy = false
+	AutoDiveTarget = nil
+	AutoDiveBallPart = nil
+	AutoDiveBurstApplied = false
+	if AutoDiveAnimationTrack then
+		pcall(function() AutoDiveAnimationTrack:Stop(0.05) end)
+		AutoDiveAnimationTrack = nil
+	end
 end
 
 local function StartAutoDive()
-    StopAutoDive()
-    AutoDiveReadyAt = 0
+	StopAutoDive()
+	AutoDiveReadyAt = 0
 
-    AutoDiveCharacterConnection = Player.CharacterAdded:Connect(function()
-        AutoDiveBusy = false
-        AutoDiveTarget = nil
-        AutoDiveBallPart = nil
-        AutoDiveAnimationTrack = nil
-    end)
+	AutoDiveCharacterConnection = Player.CharacterAdded:Connect(function()
+		AutoDiveBusy = false
+		AutoDiveTarget = nil
+		AutoDiveBallPart = nil
+		AutoDiveBurstApplied = false
+		AutoDiveAnimationTrack = nil
+	end)
 
-    AutoDiveConnection = RunService.Heartbeat:Connect(function()
-        if not Toggles.AutoDive or not Toggles.AutoDive.Value then return end
+	AutoDiveConnection = RunService.Heartbeat:Connect(function()
+		if not Toggles.AutoDive or not Toggles.AutoDive.Value then return end
 
-        local character = Player.Character
-        local root = character and character:FindFirstChild("HumanoidRootPart")
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        if not root or not humanoid or humanoid.Health <= 0 then return end
+		local character = Player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not root or not humanoid or humanoid.Health <= 0 then return end
 
-        local hasBall, isGoalie, inPenalty = GetAutoDiveState()
-        if hasBall or not (isGoalie and inPenalty) then return end
+		local hasBall, isGoalie, inPenalty = GetAutoDiveState()
+		if hasBall or not (isGoalie and inPenalty) then return end
 
-        local now = os.clock()
+		local now = os.clock()
 
-        if AutoDiveBusy then
-            if now < AutoDiveActiveUntil then
-                if AutoDiveBallPart and AutoDiveBallPart.Parent then
-                    AutoDiveTarget = GetPredictedIntercept(AutoDiveBallPart, root)
-                end
-                if AutoDiveTarget then
-                    local delta = AutoDiveTarget - root.Position
-                    local flat = Vector3.new(delta.X, 0, delta.Z)
-                    if flat.Magnitude > 1.2 then
-                        local dir = flat.Unit
-                        local speed = math.clamp(flat.Magnitude * 4.5, 28, AUTO_DIVE_SPEED)
-                        root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, root.AssemblyLinearVelocity.Y, dir.Z * speed)
-                    end
-                end
-            else
-                AutoDiveBusy = false
-                AutoDiveTarget = nil
-                AutoDiveBallPart = nil
-                AutoDiveReadyAt = now + 0.65
-                if AutoDiveAnimationTrack then
-                    pcall(function() AutoDiveAnimationTrack:Stop(0.1) end)
-                    AutoDiveAnimationTrack = nil
-                end
-            end
-            return
-        end
+		if AutoDiveBusy then
+			if now < AutoDiveActiveUntil then
+				if AutoDiveBallPart and AutoDiveBallPart.Parent then
+					AutoDiveTarget = GetPredictedIntercept(AutoDiveBallPart, root)
+				end
+				if AutoDiveTarget then
+					ApplyDiveVelocity(root, AutoDiveTarget, not AutoDiveBurstApplied)
+					AutoDiveBurstApplied = true
+				end
+			else
+				AutoDiveBusy = false
+				AutoDiveTarget = nil
+				AutoDiveBallPart = nil
+				AutoDiveBurstApplied = false
+				AutoDiveReadyAt = now + AUTO_DIVE_COOLDOWN
+				if AutoDiveAnimationTrack then
+					pcall(function() AutoDiveAnimationTrack:Stop(0.05) end)
+					AutoDiveAnimationTrack = nil
+				end
+			end
+			return
+		end
 
-        if now < AutoDiveReadyAt then return end
+		if now < AutoDiveReadyAt then return end
 
-        local football, ballPart = GetAutoDiveFootball()
-        if not football or not ballPart then return end
+		local football, ballPart = GetAutoDiveFootball()
+		if not football or not ballPart then return end
 
-        local toPlayer = root.Position - ballPart.Position
-        local distance = toPlayer.Magnitude
-        if distance > AUTO_DIVE_MAX_RANGE or distance < 0.01 then return end
+		local toPlayer = root.Position - ballPart.Position
+		local distance = toPlayer.Magnitude
+		if distance > AUTO_DIVE_MAX_RANGE or distance < 0.01 then return end
 
-        local vel = ballPart.AssemblyLinearVelocity
-        local speed = vel.Magnitude
-        if speed < 8 then return end
+		local vel = ballPart.AssemblyLinearVelocity
+		local speed = vel.Magnitude
+		if speed < 10 then return end
 
-        local approaching = vel:Dot(toPlayer.Unit) > speed * AUTO_DIVE_MIN_APPROACH
-        if not approaching then return end
+		local approaching = vel:Dot(toPlayer.Unit) > speed * AUTO_DIVE_MIN_APPROACH
+		if not approaching then return end
 
-        local predicted, tHit = GetPredictedIntercept(ballPart, root)
-        local distToIntercept = (predicted - root.Position).Magnitude
+		local predicted, tHit = GetPredictedIntercept(ballPart, root)
+		local distToIntercept = (predicted - root.Position).Magnitude
 
-        if distance <= AUTO_DIVE_TRIGGER_RANGE and distToIntercept <= 22 and tHit <= 0.75 then
-            AutoDiveTarget = predicted
-            AutoDiveBallPart = ballPart
-            AutoDiveBusy = true
-            AutoDiveAnimationTrack = PlayDiveAnimation(humanoid, root, ballPart)
-            local animLen = AutoDiveAnimationTrack and AutoDiveAnimationTrack.Length or 0
-            AutoDiveActiveUntil = now + math.max(AUTO_DIVE_MAX_TIME, math.clamp(animLen, 0, 1.5))
-            FireDiveRemote()
-        end
-    end)
+		if distance <= AUTO_DIVE_TRIGGER_RANGE and distToIntercept <= 16 and tHit <= 0.38 then
+			AutoDiveTarget = predicted
+			AutoDiveBallPart = ballPart
+			AutoDiveBusy = true
+			AutoDiveBurstApplied = false
+			AutoDiveActiveUntil = now + AUTO_DIVE_MAX_TIME
+			AutoDiveAnimationTrack = PlayDiveAnimation(humanoid, root, ballPart)
+			ApplyDiveVelocity(root, predicted, true)
+			AutoDiveBurstApplied = true
+			FireDiveRemote()
+		end
+	end)
 
-    Notify("Auto Dive", "Enabled")
+	Notify("Auto Dive", "Enabled (fast reflex)")
 end
 
 Ball:AddToggle("AutoDive", {
-    Text = "Auto Dive", Default = false,
-    Callback = function(value)
-        if value then StartAutoDive() else StopAutoDive(); Notify("Auto Dive", "Disabled") end
-    end,
+	Text = "Auto Dive", Default = false,
+	Callback = function(value)
+		if value then StartAutoDive() else StopAutoDive(); Notify("Auto Dive", "Disabled") end
+	end,
 })
+
 --==================================================
 -- CUSTOM SKILLS: FIVE PASTED MOVES
 --==================================================
