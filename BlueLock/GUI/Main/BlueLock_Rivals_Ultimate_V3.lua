@@ -1223,163 +1223,191 @@ local HitboxConnection
 
 local TrackedHitbox = nil
 local TrackedOutline = nil
-local LastHitboxScan = 0
+local TrackedFootball = nil
+local OriginalBallSizes = {} -- [Instance] = Vector3
 
 local HITBOX_OUTLINE_NAME = "HitboxCyanOutline"
 local HITBOX_OUTLINE_COLOR = Color3.fromRGB(0, 255, 255)
 
-local TrackedFootball = nil
-
 local function GetFootballFromRoot(root)
-    if not root then return nil end
-    if root.Name == "Football" then return root end
-    return root:FindFirstChild("Football", true)
+	if not root then return nil end
+	if root.Name == "Football" then return root end
+	return root:FindFirstChild("Football", true)
 end
 
 local function FindFootball()
-    -- Prefer the live Workspace football. The same object may temporarily be
-    -- parented to a character while a player possesses it.
-    local football = Workspace:FindFirstChild("Football")
-    if football then return football end
+	local football = Workspace:FindFirstChild("Football")
+	if football then return football end
 
-    for _, player in ipairs(Players:GetPlayers()) do
-        local character = player.Character
-        if character then
-            football = GetFootballFromRoot(character)
-            if football then return football end
-        end
-    end
-    return nil
+	for _, player in ipairs(Players:GetPlayers()) do
+		local character = player.Character
+		if character then
+			football = GetFootballFromRoot(character)
+			if football then return football end
+		end
+	end
+	return nil
 end
 
 local function GetFootballHitbox(football)
-    if not football then return nil end
-    if football:IsA("BasePart") and football.Name == "Hitbox" then
-        return football
-    end
-    local hitbox = football:FindFirstChild("Hitbox", true)
-    if hitbox and hitbox:IsA("BasePart") then return hitbox end
-    if football:IsA("BasePart") then return football end
-    return nil
+	if not football then return nil end
+
+	-- Only target an actual Hitbox part; NEVER fall back to the ball itself.
+	if football:IsA("BasePart") then
+		if football.Name == "Hitbox" then
+			return football
+		end
+		-- Record original ball size in case an earlier run resized it
+		if not OriginalBallSizes[football] then
+			OriginalBallSizes[football] = football.Size
+		end
+		return nil
+	end
+
+	local hitbox = football:FindFirstChild("Hitbox", true)
+	if hitbox and hitbox:IsA("BasePart") then
+		return hitbox
+	end
+
+	return nil
+end
+
+local function RestoreBallSizes(football)
+	if not football then return end
+	if football:IsA("BasePart") and football.Name ~= "Hitbox" then
+		local orig = OriginalBallSizes[football]
+		if orig and football.Size ~= orig then
+			football.Size = orig
+		end
+	end
+	for _, desc in ipairs(football:GetDescendants()) do
+		if desc:IsA("BasePart") and desc.Name ~= "Hitbox" then
+			local orig = OriginalBallSizes[desc]
+			if orig and desc.Size ~= orig then
+				desc.Size = orig
+			end
+		end
+	end
 end
 
 local function LocateHitbox(forceScan)
-    if not forceScan and TrackedFootball and TrackedFootball.Parent then
-        local cached = GetFootballHitbox(TrackedFootball)
-        if cached and cached.Parent then
-            TrackedHitbox = cached
-            return cached
-        end
-    end
+	if not forceScan and TrackedFootball and TrackedFootball.Parent then
+		local cached = GetFootballHitbox(TrackedFootball)
+		if cached and cached.Parent then
+			TrackedHitbox = cached
+			return cached
+		end
+	end
 
-    local football = FindFootball()
-    TrackedFootball = football
-    TrackedHitbox = GetFootballHitbox(football)
-    return TrackedHitbox
+	local football = FindFootball()
+	TrackedFootball = football
+	TrackedHitbox = GetFootballHitbox(football)
+	return TrackedHitbox
 end
 
 local function ApplyHitboxOutline(hitbox)
-    if not hitbox or not hitbox.Parent then return end
-    local outline = hitbox:FindFirstChild(HITBOX_OUTLINE_NAME)
-    if not outline or not outline:IsA("SelectionBox") then
-        if outline then outline:Destroy() end
-        outline = Instance.new("SelectionBox")
-        outline.Name = HITBOX_OUTLINE_NAME
-        outline.LineThickness = 0.08
-        outline.SurfaceTransparency = 1
-        outline.Parent = hitbox
-    end
-    outline.Adornee = hitbox
-    outline.Color3 = HITBOX_OUTLINE_COLOR
-    outline.Visible = true
-    TrackedOutline = outline
+	if not hitbox or not hitbox.Parent then return end
+	local outline = hitbox:FindFirstChild(HITBOX_OUTLINE_NAME)
+	if not outline or not outline:IsA("SelectionBox") then
+		if outline then outline:Destroy() end
+		outline = Instance.new("SelectionBox")
+		outline.Name = HITBOX_OUTLINE_NAME
+		outline.LineThickness = 0.08
+		outline.SurfaceTransparency = 1
+		outline.Parent = hitbox
+	end
+	outline.Adornee = hitbox
+	outline.Color3 = HITBOX_OUTLINE_COLOR
+	outline.Visible = true
+	TrackedOutline = outline
 end
 
 local function ApplyHitbox()
-    local hitbox = LocateHitbox(false)
-    if not hitbox then return end
-    local targetSize = Vector3.new(HitboxSize, HitboxSize, HitboxSize)
-    if hitbox.Size ~= targetSize then hitbox.Size = targetSize end
-    ApplyHitboxOutline(hitbox)
+	local hitbox = LocateHitbox(false)
+	if not hitbox or hitbox.Name ~= "Hitbox" then return end
+	local targetSize = Vector3.new(HitboxSize, HitboxSize, HitboxSize)
+	if hitbox.Size ~= targetSize then
+		hitbox.Size = targetSize
+	end
+	ApplyHitboxOutline(hitbox)
 end
 
 local function StartHitbox()
-    if HitboxConnection then HitboxConnection:Disconnect() end
-    TrackedFootball, TrackedHitbox, TrackedOutline = nil, nil, nil
-    ApplyHitbox()
-    HitboxConnection = RunService.Heartbeat:Connect(function()
-        if not Toggles.HitboxEnabled or not Toggles.HitboxEnabled.Value then return end
-        -- Re-check object identity and parent changes; do not keep a hitbox
-        -- cached from a previous football/character.
-        if not TrackedFootball or not TrackedFootball.Parent
-            or not TrackedHitbox or not TrackedHitbox.Parent
-            or not TrackedHitbox:IsDescendantOf(TrackedFootball) then
-            TrackedFootball, TrackedHitbox = nil, nil
-            LocateHitbox(true)
-        end
-        ApplyHitbox()
-    end)
-    Notify("Hitbox", "Enabled")
+	if HitboxConnection then HitboxConnection:Disconnect() end
+	TrackedFootball, TrackedHitbox, TrackedOutline = nil, nil, nil
+	ApplyHitbox()
+	HitboxConnection = RunService.Heartbeat:Connect(function()
+		if not Toggles.HitboxEnabled or not Toggles.HitboxEnabled.Value then return end
+		if not TrackedFootball or not TrackedFootball.Parent
+			or not TrackedHitbox or not TrackedHitbox.Parent
+			or not TrackedHitbox:IsDescendantOf(TrackedFootball)
+			or TrackedHitbox.Name ~= "Hitbox" then
+			TrackedFootball, TrackedHitbox = nil, nil
+			LocateHitbox(true)
+		end
+		ApplyHitbox()
+	end)
+	Notify("Hitbox", "Enabled")
 end
 
 local function StopHitbox()
-    if HitboxConnection then HitboxConnection:Disconnect(); HitboxConnection = nil end
-    if TrackedOutline and TrackedOutline.Parent then TrackedOutline:Destroy() end
-    TrackedOutline, TrackedHitbox, TrackedFootball = nil, nil, nil
-    Notify("Hitbox", "Disabled")
+	if HitboxConnection then HitboxConnection:Disconnect(); HitboxConnection = nil end
+	if TrackedOutline and TrackedOutline.Parent then TrackedOutline:Destroy() end
+	RestoreBallSizes(TrackedFootball)
+	TrackedOutline, TrackedHitbox, TrackedFootball = nil, nil, nil
+	Notify("Hitbox", "Disabled")
 end
 
 local function FixHitbox()
-    if TrackedOutline and TrackedOutline.Parent then TrackedOutline:Destroy() end
-    TrackedOutline, TrackedHitbox, TrackedFootball = nil, nil, nil
-    local hitbox = LocateHitbox(true)
-    if not hitbox then
-        Notify("Fix Hitbox", "Live football hitbox not found; try again when the ball is active")
-        return
-    end
-    hitbox.Size = Vector3.new(HitboxSize, HitboxSize, HitboxSize)
-    ApplyHitboxOutline(hitbox)
-    Notify("Fix Hitbox", "Rescanned the current football and refreshed its hitbox")
+	if TrackedOutline and TrackedOutline.Parent then TrackedOutline:Destroy() end
+	TrackedOutline, TrackedHitbox, TrackedFootball = nil, nil, nil
+	local hitbox = LocateHitbox(true)
+	if not hitbox or hitbox.Name ~= "Hitbox" then
+		Notify("Fix Hitbox", "Dedicated Hitbox part not found; skipping ball resize")
+		return
+	end
+	hitbox.Size = Vector3.new(HitboxSize, HitboxSize, HitboxSize)
+	ApplyHitboxOutline(hitbox)
+	Notify("Fix Hitbox", "Rescanned the current football and refreshed its hitbox")
 end
 
 Hitbox:AddSlider("HitboxSize", {
-    Text = "Hitbox Size",
-    Default = 10,
-    Min = 2.5,
-    Max = 20,
-    Rounding = 1,
+	Text = "Hitbox Size",
+	Default = 10,
+	Min = 2.5,
+	Max = 20,
+	Rounding = 1,
 
-    Callback = function(value)
-        HitboxSize = value
+	Callback = function(value)
+		HitboxSize = value
 
-        if Toggles.HitboxEnabled and Toggles.HitboxEnabled.Value then
-            ApplyHitbox()
-        end
-    end,
+		if Toggles.HitboxEnabled and Toggles.HitboxEnabled.Value then
+			ApplyHitbox()
+		end
+	end,
 })
 
 Hitbox:AddToggle("HitboxEnabled", {
-    Text = "Enable Hitbox",
-    Default = false,
+	Text = "Enable Hitbox",
+	Default = false,
 
-    Callback = function(value)
-        if value then
-            StartHitbox()
-        else
-            StopHitbox()
-        end
-    end,
+	Callback = function(value)
+		if value then
+			StartHitbox()
+		else
+			StopHitbox()
+		end
+	end,
 })
 
 Hitbox:AddButton({
-    Text = "Fix Hitbox",
-    Func = function()
-        FixHitbox()
-    end,
+	Text = "Fix Hitbox",
+	Func = function()
+		FixHitbox()
+	end,
 
-    Tooltip = "Rescans the football, reapplies its size and recreates the cyan outline.",
+	Tooltip = "Rescans the football, reapplies its size and recreates the cyan outline.",
 })
-
 --==================================================
 -- LOCAL PLAYER: FREECAM + FIX CAMERA
 --==================================================
