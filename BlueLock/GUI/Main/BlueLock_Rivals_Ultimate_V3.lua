@@ -595,6 +595,341 @@ Ball:AddToggle("Trajectory", {
 })
 
 --==================================================
+-- METAVISION YELLOW CYLINDER INDICATOR
+--==================================================
+
+local META_COLOR = Color3.fromRGB(255, 235, 0)
+local META_DIAMETER = 1.35
+local META_SEGMENTS = 45
+local META_TIME_STEP = 0.055
+local META_GRAVITY_SCALE = 0.45
+local META_MAGNUS_STRENGTH = 0.02
+local META_DRAG_PER_SECOND = 0.0
+local META_MIN_SPEED = 24
+local META_HIDE_ON_GROUND_SLIDE = true
+local META_GROUND_CHECK_DIST = 2.2
+local META_SURFACE_OFFSET = 0.08
+local META_GOAL_PAD = 0.35
+local META_VEL_SMOOTH = 0.45 -- 0 = raw velocity, higher = less replication jitter
+
+local MetaFolder: Folder? = nil
+local MetaCylinders: { Part } = {}
+local MetaConnection: RBXScriptConnection? = nil
+local MetaSmoothedVel: Vector3? = nil
+local MetaRayParams: RaycastParams? = nil
+
+local GOAL_CORNER_OFFSETS = {
+	Vector3.new(-0.5, -0.5, -0.5), Vector3.new(-0.5, -0.5,  0.5),
+	Vector3.new(-0.5,  0.5, -0.5), Vector3.new(-0.5,  0.5,  0.5),
+	Vector3.new( 0.5, -0.5, -0.5), Vector3.new( 0.5, -0.5,  0.5),
+	Vector3.new( 0.5,  0.5, -0.5), Vector3.new( 0.5,  0.5,  0.5),
+}
+
+local function HideMetavisionTube()
+	for _, cyl in ipairs(MetaCylinders) do
+		cyl.Transparency = 1
+	end
+end
+
+local function StopMetavision()
+	if MetaConnection then
+		MetaConnection:Disconnect()
+		MetaConnection = nil
+	end
+	if MetaFolder then
+		MetaFolder:Destroy()
+		MetaFolder = nil
+	end
+	table.clear(MetaCylinders)
+	MetaSmoothedVel = nil
+	MetaRayParams = nil
+end
+
+local function IsBallInstance(inst: Instance?, football: Instance): boolean
+	return inst == football or (inst ~= nil and inst:IsDescendantOf(football))
+end
+
+local function GetGoalBoxes()
+	local boxes = {}
+	local goalsFolder = Workspace:FindFirstChild("Goals")
+	if not goalsFolder then
+		return boxes
+	end
+
+	for _, name in ipairs({ "Away", "Home" }) do
+		local goal = goalsFolder:FindFirstChild(name)
+		if goal then
+			if goal:IsA("BasePart") then
+				table.insert(boxes, { cframe = goal.CFrame, size = goal.Size })
+			elseif goal:IsA("Model") then
+				local cf, size = goal:GetBoundingBox()
+				table.insert(boxes, { cframe = cf, size = size })
+			else
+				local minV = Vector3.new(math.huge, math.huge, math.huge)
+				local maxV = Vector3.new(-math.huge, -math.huge, -math.huge)
+				local found = false
+				for _, desc in ipairs(goal:GetDescendants()) do
+					if desc:IsA("BasePart") then
+						found = true
+						for _, corner in ipairs(GOAL_CORNER_OFFSETS) do
+							local w = desc.CFrame:PointToWorldSpace(desc.Size * corner)
+							minV = minV:Min(w)
+							maxV = maxV:Max(w)
+						end
+					end
+				end
+				if found then
+					table.insert(boxes, { cframe = CFrame.new((minV + maxV) * 0.5), size = maxV - minV })
+				end
+			end
+		end
+	end
+
+	return boxes
+end
+
+local function IntersectSegmentGoalBox(p0: Vector3, p1: Vector3, box): (number?, Vector3?)
+	local localP0 = box.cframe:PointToObjectSpace(p0)
+	local localP1 = box.cframe:PointToObjectSpace(p1)
+	local dir = localP1 - localP0
+	local half = box.size * 0.5 + Vector3.new(META_GOAL_PAD, META_GOAL_PAD, META_GOAL_PAD)
+
+	local tMin, tMax = 0, 1
+	local axes = {
+		{ localP0.X, dir.X, half.X },
+		{ localP0.Y, dir.Y, half.Y },
+		{ localP0.Z, dir.Z, half.Z },
+	}
+
+	for _, axis in ipairs(axes) do
+		local o, d, h = axis[1], axis[2], axis[3]
+		if math.abs(d) < 1e-6 then
+			if o < -h or o > h then
+				return nil, nil
+			end
+		else
+			local invD = 1 / d
+			local t1, t2 = (-h - o) * invD, (h - o) * invD
+			if t1 > t2 then
+				t1, t2 = t2, t1
+			end
+			if t1 > tMin then tMin = t1 end
+			if t2 < tMax then tMax = t2 end
+			if tMin > tMax then return nil, nil end
+		end
+	end
+
+	if tMin >= 0 and tMin <= 1 then
+		local hit = p0:Lerp(p1, tMin)
+		local back = dir.Magnitude > 1e-4 and -box.cframe:VectorToWorldSpace(dir).Unit or Vector3.zero
+		return tMin, hit + back * META_SURFACE_OFFSET
+	end
+
+	return nil, nil
+end
+
+local function RaycastExcludingBall(origin: Vector3, delta: Vector3, football: Instance): RaycastResult?
+	if not MetaRayParams or not MetaFolder then
+		return nil
+	end
+
+	local filter = { MetaFolder }
+	local curOrigin = origin
+	local curDelta = delta
+
+	for _ = 1, 4 do
+		MetaRayParams.FilterDescendantsInstances = filter
+		local hit = Workspace:Raycast(curOrigin, curDelta, MetaRayParams)
+		if not hit then
+			return nil
+		end
+		if not IsBallInstance(hit.Instance, football) then
+			return hit
+		end
+
+		local dist = (hit.Position - curOrigin).Magnitude
+		local step = math.min(dist + 0.05, curDelta.Magnitude)
+		curOrigin = curOrigin + curDelta.Unit * step
+		curDelta = (origin + delta) - curOrigin
+		if curDelta.Magnitude < 0.01 then
+			return nil
+		end
+		table.insert(filter, hit.Instance)
+	end
+
+	return nil
+end
+
+local function StartMetavision()
+	StopMetavision()
+
+	local folder = Workspace:FindFirstChild("MetavisionTrajectory")
+	if folder then
+		folder:Destroy()
+	end
+
+	folder = Instance.new("Folder")
+	folder.Name = "MetavisionTrajectory"
+	folder.Parent = Workspace
+	MetaFolder = folder
+
+	MetaRayParams = RaycastParams.new()
+	MetaRayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+	for i = 1, META_SEGMENTS do
+		local cyl = Instance.new("Part")
+		cyl.Name = "MetaCyl_" .. i
+		cyl.Shape = Enum.PartType.Cylinder
+		cyl.Anchored = true
+		cyl.CanCollide = false
+		cyl.CanQuery = false
+		cyl.CanTouch = false
+		cyl.CastShadow = false
+		cyl.Material = Enum.Material.Neon
+		cyl.Color = META_COLOR
+		cyl.Transparency = 1
+		cyl.Size = Vector3.new(1, META_DIAMETER, META_DIAMETER)
+		cyl.Parent = folder
+		MetaCylinders[i] = cyl
+	end
+
+	MetaConnection = RunService.RenderStepped:Connect(function(dt)
+		if not Toggles.Metavision or not Toggles.Metavision.Value then
+			HideMetavisionTube()
+			return
+		end
+
+		local football = Workspace:FindFirstChild("Football")
+		if not football then
+			MetaSmoothedVel = nil
+			HideMetavisionTube()
+			return
+		end
+
+		local trackPart = football:FindFirstChild("Hitbox")
+			or (football:IsA("BasePart") and football or football.PrimaryPart)
+		if not trackPart or not trackPart:IsA("BasePart") then
+			HideMetavisionTube()
+			return
+		end
+
+		local pos = trackPart.Position
+		local rawVel = trackPart.AssemblyLinearVelocity
+		if META_VEL_SMOOTH > 0 then
+			local alpha = math.clamp(dt * (META_VEL_SMOOTH * 25), 0, 1)
+			MetaSmoothedVel = MetaSmoothedVel and MetaSmoothedVel:Lerp(rawVel, alpha) or rawVel
+		else
+			MetaSmoothedVel = rawVel
+		end
+		local vel = MetaSmoothedVel
+		local angVel = trackPart.AssemblyAngularVelocity
+		local speed = vel.Magnitude
+
+		if speed < META_MIN_SPEED then
+			HideMetavisionTube()
+			return
+		end
+
+		local radius = math.max(trackPart.Size.X, trackPart.Size.Y, trackPart.Size.Z) * 0.5
+		local groundRay = RaycastExcludingBall(
+			pos - Vector3.new(0, radius * 0.5, 0),
+			Vector3.new(0, -META_GROUND_CHECK_DIST, 0),
+			football
+		)
+		local isOnGround = groundRay ~= nil and math.abs(vel.Y) < 4.5
+
+		if META_HIDE_ON_GROUND_SLIDE and isOnGround then
+			HideMetavisionTube()
+			return
+		end
+
+		local goalBoxes = GetGoalBoxes()
+		local curPos = pos + vel.Unit * math.min(radius + 0.2, speed * META_TIME_STEP * 0.5)
+		local curVel = vel
+		local gravity = Vector3.new(0, -Workspace.Gravity * META_GRAVITY_SCALE, 0)
+		local dragFactor = META_DRAG_PER_SECOND > 0 and math.exp(-META_DRAG_PER_SECOND * META_TIME_STEP) or 1
+		local stopped = false
+
+		for i = 1, META_SEGMENTS do
+			local cyl = MetaCylinders[i]
+			if stopped then
+				cyl.Transparency = 1
+				continue
+			end
+
+			local accel = gravity + angVel:Cross(curVel) * META_MAGNUS_STRENGTH
+			local nextVel = (curVel + accel * META_TIME_STEP) * dragFactor
+			local candPos = curPos + curVel * META_TIME_STEP + 0.5 * accel * (META_TIME_STEP ^ 2)
+
+			local rayHit = RaycastExcludingBall(curPos, candPos - curPos, football)
+			local bestT = math.huge
+			local nextPos = candPos
+			local hitSomething = false
+
+			if rayHit then
+				local segLen = (candPos - curPos).Magnitude
+				bestT = segLen > 1e-4 and ((rayHit.Position - curPos).Magnitude / segLen) or 0
+				nextPos = rayHit.Position + rayHit.Normal * META_SURFACE_OFFSET
+				hitSomething = true
+			end
+
+			for _, box in ipairs(goalBoxes) do
+				local tGoal, hitGoalPos = IntersectSegmentGoalBox(curPos, candPos, box)
+				if tGoal and hitGoalPos and tGoal < bestT then
+					bestT = tGoal
+					nextPos = hitGoalPos
+					hitSomething = true
+				end
+			end
+
+			local delta = nextPos - curPos
+			local dist = delta.Magnitude
+			if dist > 0.08 then
+				local mid = curPos + delta * 0.5
+				cyl.Size = Vector3.new(dist, META_DIAMETER, META_DIAMETER)
+				cyl.CFrame = CFrame.lookAt(mid, nextPos) * CFrame.Angles(0, 0, math.pi / 2)
+				cyl.Transparency = 0.12 + (i / META_SEGMENTS) * 0.45
+			else
+				cyl.Transparency = 1
+			end
+
+			curPos = nextPos
+			curVel = nextVel
+
+			if hitSomething then
+				stopped = true
+			end
+		end
+	end)
+end
+
+Ball:AddSlider("MetavisionDiameter", {
+	Text = "Metavision Width",
+	Default = 1.35,
+	Min = 0.4,
+	Max = 3.0,
+	Rounding = 2,
+	Callback = function(value)
+		META_DIAMETER = value
+	end,
+})
+
+Ball:AddToggle("Metavision", {
+	Text = "Metavision Cylinder",
+	Default = false,
+	Callback = function(value)
+		if value then
+			StartMetavision()
+			Notify("Metavision", "Enabled")
+		else
+			StopMetavision()
+			Notify("Metavision", "Disabled")
+		end
+	end,
+})
+
+
+--==================================================
 -- AUTO DRIBBLE
 --==================================================
 
@@ -4261,6 +4596,7 @@ Library:OnUnload(function()
     StopFreecam()
     RemoveFreecamButton()
     DisableAbilityCooldown()
+	StopMetavision()
 
 end)
 
