@@ -2572,76 +2572,168 @@ local function runStratosphereDrop(targetMode: string?)
 	cleanup(activeBall)
 end
 
--- 6) Goal Mirage: own-goal fake, rapid side-to-side feint, high S-curve, then a random corner dive.
+-- 6) Goal Mirage: up-front launch -> forward left/right wall-bounce loop -> RNG left/right curve into goal
 local function runGoalMirage()
 	if isBusy then return end
-	if not hasBall() then showCenterNotice("You Need The Ball For This To Work."); return end
+	if not hasBall() then
+		showCenterNotice("You Need The Ball For This To Work.")
+		return
+	end
+
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local goal = getEnemyGoalPosition()
-	if not humanoid or not root or not goal then showCenterNotice("Enemy Goal Not Found."); return end
-	local goals = workspace:FindFirstChild("Goals")
-	local ownGoalName = player.Team and (player.Team.Name == "Home" and "Away" or player.Team.Name == "Away" and "Home") or ""
-	local ownGoal = goals and getGoalPosition(goals:FindFirstChild(ownGoalName))
-	if not ownGoal then ownGoal = root.Position - root.CFrame.LookVector * 100 end
+	if not humanoid or not root or not goal then
+		showCenterNotice("Enemy Goal Not Found.")
+		return
+	end
+
 	isBusy = true
 	setButtonsLocked(true, "GoalMirage")
+
 	local ok, err = pcall(function()
-		playAnim(humanoid, FS_ANIMATION_ID); task.wait(0.45); fireShoot()
+		playAnim(humanoid, FS_ANIMATION_ID)
+		task.wait(0.45)
+		fireShoot()
+
 		local ball: BasePart?
-		for _ = 1, 30 do ball = extractBasePart(workspace:FindFirstChild(BALL_NAME)); if ball then break end; task.wait(0.05) end
+		for _ = 1, 30 do
+			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
+			if ball then break end
+			task.wait(0.05)
+		end
 		if not ball then return end
-		activeBall = ball; setBallCanTouch(ball, false)
-		local start = ball.Position
-		local flat = Vector3.new(goal.X - start.X, 0, goal.Z - start.Z)
+		activeBall = ball
+		setBallCanTouch(ball, false)
+
+		local startPos = ball.Position
+		local flat = Vector3.new(goal.X - startPos.X, 0, goal.Z - startPos.Z)
 		if flat.Magnitude < 1 then return end
 		local forward = flat.Unit
 		local right = Vector3.new(-forward.Z, 0, forward.X)
-		local side = math.random(0, 1) == 0 and -1 or 1
-		local nearGoal = Vector3.new(goal.X, goal.Y + 2, goal.Z) - forward * 50
-		local smoothed = Vector3.zero
-		local function moveTo(dest: Vector3, duration: number, bend: number?, lift: number?)
-			local elapsed = 0
-			while elapsed < duration and ball and ball.Parent do
-				local dt = RunService.Heartbeat:Wait(); elapsed += dt
-				ball = findBallPart() or ball; activeBall = ball
-				local u = math.clamp(elapsed / duration, 0, 1)
-				local curve = (bend or 0) * math.sin(math.pi * u)
-				local arc = (lift or 0) * math.sin(math.pi * u)
-				local point = start:Lerp(dest, u) + right * curve + Vector3.new(0, arc, 0)
-				local desired = (point - ball.Position) / math.max(dt, 1 / 60)
-				smoothed = smoothed:Lerp(desired, math.clamp(dt * 21, 0, 1))
-				local bv, bg = ensureMovers(ball); bv.Velocity = smoothed
-				if smoothed.Magnitude > 2 then bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothed.Unit), math.clamp(dt * 18, 0, 1)) end
+
+		local startedAt = os.clock()
+		local MAX_TOTAL_TIME = 10.0
+		local LOOP_TIMEOUT = 8.0
+		local FINAL_TRIGGER_DIST = 50.0
+		local WALL_HALF_WIDTH = 55 -- fallback width if no side wall is hit
+		local SIDE_SPEED = 115
+		local FORWARD_SPEED = 36
+
+		local smoothedVel = Vector3.zero
+
+		-- Phase 1: Up-front launch (~0, 50, 50 relative to goal direction)
+		local launchDuration = 0.85
+		local launchTarget = startPos + Vector3.new(0, 50, 0) + forward * 50
+		local launchElapsed = 0
+		while launchElapsed < launchDuration and (os.clock() - startedAt) < MAX_TOTAL_TIME do
+			local dt = RunService.Heartbeat:Wait()
+			launchElapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(launchElapsed / launchDuration, 0, 1)
+			local desiredPos = startPos:Lerp(launchTarget, u)
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1 / 60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.7, math.clamp(dt * 16, 0, 1))
+
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 14, 0, 1))
 			end
-			start = dest
 		end
-		-- Quick rise, then sell the own-goal direction before snapping back.
-		-- Fast upward curve, then own-goal reverse fake (~2.7s)
-		moveTo(start + forward * 22 + Vector3.new(0, 92, 0), 0.95, -20, 14)
-		moveTo(Vector3.new(ownGoal.X, ownGoal.Y + 14, ownGoal.Z) + right * 12, 1.75, 18, 6)
 
-		-- Rapid left-right wall feints ~50 studs from the enemy goal (~2.0s)
-		moveTo(nearGoal + right * 28 + Vector3.new(0, 24, 0), 0.55, -14, 4)
-		moveTo(nearGoal - right * 28 + Vector3.new(0, 28, 0), 0.45, 16, 4)
-		moveTo(nearGoal + right * 28 + Vector3.new(0, 34, 0), 0.45, -16, 6)
-		moveTo(nearGoal - right * 14 + Vector3.new(0, 50, 0), 0.55, 12, 8)
+		-- Phase 2: Zig-zag left/right hitting side walls while moving forward
+		-- Stops as soon as within 50 studs of the goal OR after 8 seconds
+		local sideSign = (math.random(0, 1) == 0) and -1 or 1
+		local cruiseHeight = ball.Position.Y
+		local centerLine = startPos
+		local rayParams = RaycastParams.new()
+		rayParams.FilterType = Enum.RaycastFilterType.Exclude
+		rayParams.FilterDescendantsInstances = { character, ball }
 
-		-- S-curve climb toward ~30 studs out, then downward curve to a random post (~3.6s)
-		local thirtyStuds = Vector3.new(goal.X, goal.Y + 2, goal.Z) - forward * 30
-		local sUp = thirtyStuds + right * (-side * 24) + Vector3.new(0, 82, 0)
-		local sPeak = Vector3.new(goal.X, goal.Y + 2, goal.Z) - forward * 16 + right * (side * 26) + Vector3.new(0, 102, 0)
-		moveTo(sUp, 1.3, -side * 28, 20)
-		moveTo(sPeak, 1.2, side * 26, 16)
+		while (os.clock() - startedAt) < LOOP_TIMEOUT do
+			local dt = RunService.Heartbeat:Wait()
+			ball = findBallPart() or ball
+			activeBall = ball
 
-		local corner = Vector3.new(goal.X, goal.Y + 3, goal.Z) + right * (side * 11) - forward * 2
-		moveTo(corner, 1.1, -side * 30, -48)
+			local toGoalFlat = Vector3.new(goal.X - ball.Position.X, 0, goal.Z - ball.Position.Z)
+			if toGoalFlat.Magnitude <= FINAL_TRIGGER_DIST then
+				break
+			end
+
+			local dirToGoal = toGoalFlat.Unit
+			local rightVec = Vector3.new(-dirToGoal.Z, 0, dirToGoal.X)
+
+			-- Check if we are about to hit a side wall (raycast)
+			local wallHit = workspace:Raycast(ball.Position, rightVec * (sideSign * 5.5), rayParams)
+			local lateralFromCenter = (ball.Position - centerLine):Dot(right)
+
+			if wallHit then
+				-- Flip direction on wall hit
+				sideSign = -sideSign
+			elseif math.abs(lateralFromCenter) >= WALL_HALF_WIDTH then
+				-- Fallback bounce if walls aren't tall enough at cruiseHeight
+				sideSign = (lateralFromCenter > 0) and -1 or 1
+			end
+
+			-- Keep moving forward while whipping left/right and holding a steady moderate height
+			local heightCorrection = (cruiseHeight - ball.Position.Y) * 4
+			local targetVel = (dirToGoal * FORWARD_SPEED)
+				+ (rightVec * (sideSign * SIDE_SPEED))
+				+ Vector3.new(0, heightCorrection, 0)
+
+			smoothedVel = smoothedVel:Lerp(targetVel, math.clamp(dt * 18, 0, 1))
+
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 16, 0, 1))
+			end
+		end
+
+		-- Phase 3: RNG left/right curve into the goal (clamped to stay <= 10s total)
+		ball = findBallPart() or ball
+		activeBall = ball
+
+		local remainingTotal = math.max(0.45, MAX_TOTAL_TIME - (os.clock() - startedAt))
+		local shotDuration = math.clamp(1.15, 0.45, remainingTotal)
+		local shotSide = (math.random(0, 1) == 0) and -1 or 1
+
+		local shotStart = ball.Position
+		local finalGoalTarget = Vector3.new(goal.X, goal.Y + 3, goal.Z) + right * (shotSide * 11)
+		local shotCtrl = shotStart:Lerp(finalGoalTarget, 0.5)
+			+ right * (shotSide * 32)
+			+ Vector3.new(0, 16, 0)
+
+		local shotElapsed = 0
+		while shotElapsed < shotDuration and (os.clock() - startedAt) < MAX_TOTAL_TIME do
+			local dt = RunService.Heartbeat:Wait()
+			shotElapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(shotElapsed / shotDuration, 0, 1)
+			local inv = 1 - u
+			local desiredPos = (inv * inv) * shotStart + (2 * inv * u) * shotCtrl + (u * u) * finalGoalTarget
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1 / 60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.65, math.clamp(dt * 20, 0, 1))
+
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 16, 0, 1))
+			end
+		end
 	end)
-	if not ok then warn("[GoalMirage] Error:", err) end
+
+	if not ok then
+		warn("[GoalMirage] Error:", err)
+	end
 	cleanup(activeBall)
 end
-
 -- Compact, individually-toggleable buttons for the Custom Skills tab.
 local abilityGui: ScreenGui? = nil
 local abilityHolder: Frame? = nil
