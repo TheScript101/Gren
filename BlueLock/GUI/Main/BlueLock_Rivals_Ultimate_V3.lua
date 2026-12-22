@@ -1578,7 +1578,7 @@ local function setButtonsLocked(locked: boolean, activeName: string?)
 			button.Text = locked and activeName == "Strat" and "..." or (button == stratBtn and "Self" or "Other")
 		end
 	end
-			for _, button in ipairs({ ankleSelfBtn, ankleOtherBtn }) do
+	for _, button in ipairs({ ankleSelfBtn, ankleOtherBtn }) do
 		if button and button.Parent then
 			button.Active = not locked
 			button.AutoButtonColor = not locked
@@ -1593,6 +1593,33 @@ local function setButtonsLocked(locked: boolean, activeName: string?)
 		goalMirageBtn.Active = not locked
 		goalMirageBtn.AutoButtonColor = not locked
 		goalMirageBtn.Text = locked and activeName == "GoalMirage" and "Mirage..." or "Goal Mirage"
+	end
+
+	-- Generic lock for all new skill buttons (and any others in abilityButtons)
+	if abilityButtons then
+		local nameMap = {
+			Orbital = "Orbital Ring",
+			Vortex = "Vortex Spiral",
+			Lightning = "Lightning Zigzag",
+			Boomerang = "Boomerang Curve",
+			Slingshot = "Slingshot Arc",
+			Tornado = "Tornado Drop",
+			Phantom = "Phantom Weave",
+			Comet = "Comet Slam",
+		}
+		for key, btn in pairs(abilityButtons) do
+			if btn and btn.Parent and btn:IsA("TextButton") then
+				btn.Active = not locked
+				btn.AutoButtonColor = not locked
+				if locked and activeName == key then
+					btn.Text = "..."
+				elseif nameMap[key] then
+					btn.Text = nameMap[key]
+				end
+			elseif btn and btn.Parent and btn:IsA("Frame") then
+				-- Self/Other frames stay as-is (already handled above for Strat/Ankle)
+			end
+		end
 	end
 end
 
@@ -2931,6 +2958,825 @@ local function runAnkleBreakerWall(targetMode: string?)
 	cleanup(activeBall)
 end
 
+--==================================================
+-- NEW CUSTOM SKILLS (8 unique abilities, all < 11s)
+--==================================================
+
+-- Shared animation for new skills (reuse existing nice ones)
+local NEW_ANIM_A = "rbxassetid://18668827116"
+local NEW_ANIM_B = "rbxassetid://91664238379501"
+
+-- 8) Orbital Ring â€“ rises, rapidly orbits player ~3s, slams, bounces, curves to goal
+local function runOrbitalRing()
+	if isBusy then return end
+	if not hasBall() then
+		showCenterNotice("You Need The Ball For This To Work.")
+		return
+	end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local goalPos = getEnemyGoalPosition()
+	if not humanoid or not root or not goalPos then
+		showCenterNotice("Enemy Goal Not Found.")
+		return
+	end
+
+	isBusy = true
+	setButtonsLocked(true, "Orbital")
+
+	local ok, err = pcall(function()
+		playAnim(humanoid, NEW_ANIM_A)
+		task.wait(0.4)
+		fireShoot()
+
+		local ball: BasePart?
+		for _ = 1, 25 do
+			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
+			if ball then break end
+			task.wait(0.04)
+		end
+		if not ball then return end
+		activeBall = ball
+		setBallCanTouch(ball, false)
+		task.delay(1.1, function() if activeBall == ball then setBallCanTouch(ball, true) end end)
+
+		local startedAt = os.clock()
+		local MAX_T = 10.5
+		local smoothedVel = Vector3.zero
+
+		-- Phase 1: Rise + rapid orbit around player (~3.2s)
+		local orbitDuration = 3.2
+		local orbitRadius = 11
+		local orbitHeight = 18
+		local orbitSpeed = 9.5 -- rad/s (fast rings)
+		local orbitElapsed = 0
+		local startAngle = math.atan2(root.CFrame.LookVector.Z, root.CFrame.LookVector.X)
+
+		while orbitElapsed < orbitDuration and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			orbitElapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local angle = startAngle + orbitElapsed * orbitSpeed
+			local targetPos = root.Position
+				+ Vector3.new(math.cos(angle) * orbitRadius, orbitHeight + math.sin(orbitElapsed * 4) * 2.5, math.sin(angle) * orbitRadius)
+
+			local desiredVel = (targetPos - ball.Position) * 9
+			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 16, 0, 1))
+
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 14, 0, 1))
+			end
+		end
+
+		-- Phase 2: Hard slam down
+		local slamDuration = 0.55
+		local slamStart = ball.Position
+		local slamTarget = Vector3.new(root.Position.X, root.Position.Y + 1.5, root.Position.Z) + root.CFrame.LookVector * 8
+		local slamElapsed = 0
+		while slamElapsed < slamDuration and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			slamElapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(slamElapsed / slamDuration, 0, 1)
+			local desiredPos = slamStart:Lerp(slamTarget, u * u)
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60) * 1.1
+			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 20, 0, 1))
+
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+		end
+
+		-- Phase 3: Bounce up + curve into goal
+		local bounceDuration = 0.7
+		local bounceApex = ball.Position + Vector3.new(0, 28, 0) + (goalPos - ball.Position).Unit * 18
+		local bounceElapsed = 0
+		while bounceElapsed < bounceDuration and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			bounceElapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(bounceElapsed / bounceDuration, 0, 1)
+			local desiredPos = ball.Position:Lerp(bounceApex, 0.15) -- gentle rise
+			local desiredVel = (bounceApex - ball.Position) * (1.8 - u)
+			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 12, 0, 1))
+
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+		end
+
+		-- Final curve to goal
+		local finalDuration = math.clamp(2.2, 0.8, MAX_T - (os.clock() - startedAt))
+		local finalStart = ball.Position
+		local side = (math.random() > 0.5) and 1 or -1
+		local toGoal = Vector3.new(goalPos.X - finalStart.X, 0, goalPos.Z - finalStart.Z)
+		local right = Vector3.new(-toGoal.Unit.Z, 0, toGoal.Unit.X)
+		local finalTarget = Vector3.new(goalPos.X, goalPos.Y + 3.5, goalPos.Z) + right * (side * 9)
+		local ctrl = finalStart:Lerp(finalTarget, 0.45) + right * (side * 38) + Vector3.new(0, 22, 0)
+
+		local finalElapsed = 0
+		while finalElapsed < finalDuration and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			finalElapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(finalElapsed / finalDuration, 0, 1)
+			local inv = 1 - u
+			local desiredPos = (inv * inv) * finalStart + (2 * inv * u) * ctrl + (u * u) * finalTarget
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.7, math.clamp(dt * 18, 0, 1))
+
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 14, 0, 1))
+			end
+		end
+	end)
+
+	if not ok then warn("[OrbitalRing] Error:", err) end
+	cleanup(activeBall)
+end
+
+-- 9) Vortex Spiral â€“ tight spinning rise then expands into wide spiral toward goal
+local function runVortexSpiral()
+	if isBusy then return end
+	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local goalPos = getEnemyGoalPosition()
+	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
+
+	isBusy = true
+	setButtonsLocked(true, "Vortex")
+
+	local ok, err = pcall(function()
+		playAnim(humanoid, NEW_ANIM_B)
+		task.wait(0.4)
+		fireShoot()
+
+		local ball: BasePart?
+		for _ = 1, 25 do
+			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
+			if ball then break end
+			task.wait(0.04)
+		end
+		if not ball then return end
+		activeBall = ball
+		setBallCanTouch(ball, false)
+		task.delay(1.0, function() if activeBall == ball then setBallCanTouch(ball, true) end end)
+
+		local startedAt = os.clock()
+		local MAX_T = 10.2
+		local smoothedVel = Vector3.zero
+		local toGoal = Vector3.new(goalPos.X - ball.Position.X, 0, goalPos.Z - ball.Position.Z)
+		local forward = toGoal.Magnitude > 1 and toGoal.Unit or root.CFrame.LookVector
+		local right = Vector3.new(-forward.Z, 0, forward.X)
+
+		-- Tight vortex rise (2.4s)
+		local vortexDur = 2.4
+		local elapsed = 0
+		local basePos = ball.Position
+		while elapsed < vortexDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / vortexDur, 0, 1)
+			local radius = 4 + u * 9
+			local height = 8 + u * 38
+			local angle = elapsed * 11
+			local target = basePos + forward * (u * 22) + right * (math.cos(angle) * radius) + Vector3.new(0, height, 0) + Vector3.new(0, 0, math.sin(angle) * radius)
+
+			local desiredVel = (target - ball.Position) * 8.5
+			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 15, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 12, 0, 1))
+			end
+		end
+
+		-- Expanding spiral toward goal (remaining time)
+		local spiralDur = math.clamp(4.8, 1.5, MAX_T - (os.clock() - startedAt))
+		local spiralStart = ball.Position
+		elapsed = 0
+		while elapsed < spiralDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / spiralDur, 0, 1)
+			local radius = 18 * (1 - u * 0.7)
+			local angle = elapsed * 6.5
+			local progress = spiralStart:Lerp(Vector3.new(goalPos.X, goalPos.Y + 4, goalPos.Z), u)
+			local target = progress + right * (math.cos(angle) * radius) + Vector3.new(0, math.sin(angle) * 6 + 8 * (1 - u), 0)
+
+			local desiredVel = (target - ball.Position) * 7
+			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 14, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 12, 0, 1))
+			end
+		end
+	end)
+
+	if not ok then warn("[VortexSpiral] Error:", err) end
+	cleanup(activeBall)
+end
+
+-- 10) Lightning Zigzag â€“ aggressive high-speed left-right zigs while advancing
+local function runLightningZigzag()
+	if isBusy then return end
+	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local goalPos = getEnemyGoalPosition()
+	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
+
+	isBusy = true
+	setButtonsLocked(true, "Lightning")
+
+	local ok, err = pcall(function()
+		playAnim(humanoid, NEW_ANIM_A)
+		task.wait(0.35)
+		fireShoot()
+
+		local ball: BasePart?
+		for _ = 1, 25 do
+			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
+			if ball then break end
+			task.wait(0.04)
+		end
+		if not ball then return end
+		activeBall = ball
+		setBallCanTouch(ball, false)
+		task.delay(0.9, function() if activeBall == ball then setBallCanTouch(ball, true) end end)
+
+		local startedAt = os.clock()
+		local MAX_T = 9.8
+		local smoothedVel = Vector3.zero
+		local toGoal = Vector3.new(goalPos.X - ball.Position.X, 0, goalPos.Z - ball.Position.Z)
+		local forward = toGoal.Magnitude > 1 and toGoal.Unit or root.CFrame.LookVector
+		local right = Vector3.new(-forward.Z, 0, forward.X)
+
+		local zigCount = 7
+		local side = 1
+		for i = 1, zigCount do
+			if (os.clock() - startedAt) > MAX_T - 1.2 then break end
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local remaining = Vector3.new(goalPos.X - ball.Position.X, 0, goalPos.Z - ball.Position.Z).Magnitude
+			local hopDist = math.clamp(remaining / (zigCount - i + 2), 12, 28)
+			local height = 6 + (i % 2) * 9
+			local target = ball.Position + forward * hopDist + right * (side * (18 + i * 1.5)) + Vector3.new(0, height, 0)
+			side = -side
+
+			local segDur = 0.55 + (i * 0.04)
+			local segStart = ball.Position
+			local elapsed = 0
+			while elapsed < segDur and (os.clock() - startedAt) < MAX_T do
+				local dt = RunService.Heartbeat:Wait()
+				elapsed += dt
+				ball = findBallPart() or ball
+				activeBall = ball
+
+				local u = math.clamp(elapsed / segDur, 0, 1)
+				local ctrl = segStart:Lerp(target, 0.5) + Vector3.new(0, 12, 0)
+				local inv = 1 - u
+				local desiredPos = (inv * inv) * segStart + (2 * inv * u) * ctrl + (u * u) * target
+				local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+				smoothedVel = smoothedVel:Lerp(desiredVel * 0.85, math.clamp(dt * 18, 0, 1))
+
+				local bv, bg = ensureMovers(ball)
+				bv.Velocity = smoothedVel
+				if smoothedVel.Magnitude > 2 then
+					bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 14, 0, 1))
+				end
+			end
+		end
+
+		-- Final snap to goal
+		local finalDur = math.clamp(1.4, 0.6, MAX_T - (os.clock() - startedAt))
+		local finalStart = ball.Position
+		local finalTarget = Vector3.new(goalPos.X, goalPos.Y + 3, goalPos.Z)
+		local elapsed = 0
+		while elapsed < finalDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / finalDur, 0, 1)
+			local desiredPos = finalStart:Lerp(finalTarget, u * u)
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.75, math.clamp(dt * 20, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+		end
+	end)
+
+	if not ok then warn("[LightningZigzag] Error:", err) end
+	cleanup(activeBall)
+end
+
+-- 11) Boomerang Curve â€“ shoots past goal then curves sharply back in
+local function runBoomerangCurve()
+	if isBusy then return end
+	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local goalPos = getEnemyGoalPosition()
+	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
+
+	isBusy = true
+	setButtonsLocked(true, "Boomerang")
+
+	local ok, err = pcall(function()
+		playAnim(humanoid, NEW_ANIM_B)
+		task.wait(0.4)
+		fireShoot()
+
+		local ball: BasePart?
+		for _ = 1, 25 do
+			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
+			if ball then break end
+			task.wait(0.04)
+		end
+		if not ball then return end
+		activeBall = ball
+		setBallCanTouch(ball, false)
+		task.delay(1.0, function() if activeBall == ball then setBallCanTouch(ball, true) end end)
+
+		local startedAt = os.clock()
+		local MAX_T = 10.0
+		local smoothedVel = Vector3.zero
+		local toGoal = Vector3.new(goalPos.X - ball.Position.X, 0, goalPos.Z - ball.Position.Z)
+		local forward = toGoal.Magnitude > 1 and toGoal.Unit or root.CFrame.LookVector
+		local right = Vector3.new(-forward.Z, 0, forward.X)
+		local side = (math.random() > 0.5) and 1 or -1
+
+		-- Phase 1: Overshoot past the goal
+		local overshoot = goalPos + forward * 38 + right * (side * 22) + Vector3.new(0, 26, 0)
+		local goDur = 2.6
+		local elapsed = 0
+		local startPos = ball.Position
+		while elapsed < goDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / goDur, 0, 1)
+			local ctrl = startPos:Lerp(overshoot, 0.5) + right * (side * 25) + Vector3.new(0, 18, 0)
+			local inv = 1 - u
+			local desiredPos = (inv * inv) * startPos + (2 * inv * u) * ctrl + (u * u) * overshoot
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.7, math.clamp(dt * 15, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 12, 0, 1))
+			end
+		end
+
+		-- Phase 2: Sharp curve back into the goal
+		local returnDur = math.clamp(3.8, 1.5, MAX_T - (os.clock() - startedAt))
+		local returnStart = ball.Position
+		local finalTarget = Vector3.new(goalPos.X, goalPos.Y + 3.2, goalPos.Z)
+		elapsed = 0
+		while elapsed < returnDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / returnDur, 0, 1)
+			local ctrl = returnStart:Lerp(finalTarget, 0.4) - right * (side * 42) + Vector3.new(0, 14 * (1 - u), 0)
+			local inv = 1 - u
+			local desiredPos = (inv * inv) * returnStart + (2 * inv * u) * ctrl + (u * u) * finalTarget
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.75, math.clamp(dt * 16, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 13, 0, 1))
+			end
+		end
+	end)
+
+	if not ok then warn("[BoomerangCurve] Error:", err) end
+	cleanup(activeBall)
+end
+
+-- 12) Slingshot Arc â€“ pulls back then launches in a big powerful arc
+local function runSlingshotArc()
+	if isBusy then return end
+	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local goalPos = getEnemyGoalPosition()
+	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
+
+	isBusy = true
+	setButtonsLocked(true, "Slingshot")
+
+	local ok, err = pcall(function()
+		playAnim(humanoid, NEW_ANIM_A)
+		task.wait(0.4)
+		fireShoot()
+
+		local ball: BasePart?
+		for _ = 1, 25 do
+			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
+			if ball then break end
+			task.wait(0.04)
+		end
+		if not ball then return end
+		activeBall = ball
+		setBallCanTouch(ball, false)
+		task.delay(1.1, function() if activeBall == ball then setBallCanTouch(ball, true) end end)
+
+		local startedAt = os.clock()
+		local MAX_T = 10.3
+		local smoothedVel = Vector3.zero
+		local toGoal = Vector3.new(goalPos.X - root.Position.X, 0, goalPos.Z - root.Position.Z)
+		local forward = toGoal.Magnitude > 1 and toGoal.Unit or root.CFrame.LookVector
+		local right = Vector3.new(-forward.Z, 0, forward.X)
+
+		-- Phase 1: Pull back (load the slingshot)
+		local pullDur = 1.15
+		local pullTarget = root.Position - forward * 16 + Vector3.new(0, 9, 0)
+		local elapsed = 0
+		local startPos = ball.Position
+		while elapsed < pullDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / pullDur, 0, 1)
+			local desiredPos = startPos:Lerp(pullTarget, u)
+			local desiredVel = (desiredPos - ball.Position) * 7
+			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 14, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+		end
+
+		-- Phase 2: Massive arc launch toward goal
+		local launchDur = math.clamp(5.8, 2.0, MAX_T - (os.clock() - startedAt))
+		local launchStart = ball.Position
+		local side = (math.random() > 0.5) and 1 or -1
+		local apex = launchStart:Lerp(goalPos, 0.45) + Vector3.new(0, 55, 0) + right * (side * 18)
+		local finalTarget = Vector3.new(goalPos.X, goalPos.Y + 3.5, goalPos.Z)
+		elapsed = 0
+		while elapsed < launchDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / launchDur, 0, 1)
+			-- Quadratic Bezier via apex
+			local inv = 1 - u
+			local desiredPos = (inv * inv) * launchStart + (2 * inv * u) * apex + (u * u) * finalTarget
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.8, math.clamp(dt * 16, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 13, 0, 1))
+			end
+		end
+	end)
+
+	if not ok then warn("[SlingshotArc] Error:", err) end
+	cleanup(activeBall)
+end
+
+-- 13) Tornado Drop â€“ spins upward into a tornado, holds, then drops near goal
+local function runTornadoDrop()
+	if isBusy then return end
+	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local goalPos = getEnemyGoalPosition()
+	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
+
+	isBusy = true
+	setButtonsLocked(true, "Tornado")
+
+	local ok, err = pcall(function()
+		playAnim(humanoid, NEW_ANIM_B)
+		task.wait(0.4)
+		fireShoot()
+
+		local ball: BasePart?
+		for _ = 1, 25 do
+			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
+			if ball then break end
+			task.wait(0.04)
+		end
+		if not ball then return end
+		activeBall = ball
+		setBallCanTouch(ball, false)
+		task.delay(1.0, function() if activeBall == ball then setBallCanTouch(ball, true) end end)
+
+		local startedAt = os.clock()
+		local MAX_T = 10.4
+		local smoothedVel = Vector3.zero
+		local toGoal = Vector3.new(goalPos.X - ball.Position.X, 0, goalPos.Z - ball.Position.Z)
+		local forward = toGoal.Magnitude > 1 and toGoal.Unit or root.CFrame.LookVector
+		local right = Vector3.new(-forward.Z, 0, forward.X)
+
+		-- Rise while spinning (tornado)
+		local riseDur = 2.8
+		local elapsed = 0
+		local base = ball.Position
+		while elapsed < riseDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / riseDur, 0, 1)
+			local radius = 7 * (1 - u * 0.4)
+			local angle = elapsed * 13
+			local height = 12 + u * 52
+			local progress = forward * (u * 28)
+			local target = base + progress + right * (math.cos(angle) * radius) + Vector3.new(0, height, math.sin(angle) * radius)
+
+			local desiredVel = (target - ball.Position) * 9
+			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 16, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 14, 0, 1))
+			end
+		end
+
+		-- Hold high briefly while still spinning slowly
+		local holdDur = 1.1
+		elapsed = 0
+		local holdCenter = ball.Position
+		while elapsed < holdDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local angle = elapsed * 5
+			local target = holdCenter + right * (math.cos(angle) * 5) + Vector3.new(0, math.sin(elapsed * 3) * 2, math.sin(angle) * 5)
+			local desiredVel = (target - ball.Position) * 6
+			smoothedVel = smoothedVel:Lerp(desiredVel, math.clamp(dt * 12, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+		end
+
+		-- Hard vertical drop toward goal area
+		local dropDur = math.clamp(2.8, 1.0, MAX_T - (os.clock() - startedAt))
+		local dropStart = ball.Position
+		local dropTarget = Vector3.new(goalPos.X, goalPos.Y + 2.5, goalPos.Z) + right * ((math.random() > 0.5) and 6 or -6)
+		elapsed = 0
+		while elapsed < dropDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / dropDur, 0, 1)
+			local desiredPos = dropStart:Lerp(dropTarget, u * u * u) -- ease-in for slam feel
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.9, math.clamp(dt * 20, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+		end
+	end)
+
+	if not ok then warn("[TornadoDrop] Error:", err) end
+	cleanup(activeBall)
+end
+
+-- 14) Phantom Weave â€“ low weaving path that snakes around players then rises to goal
+local function runPhantomWeave()
+	if isBusy then return end
+	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local goalPos = getEnemyGoalPosition()
+	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
+
+	isBusy = true
+	setButtonsLocked(true, "Phantom")
+
+	local ok, err = pcall(function()
+		playAnim(humanoid, NEW_ANIM_A)
+		task.wait(0.35)
+		fireShoot()
+
+		local ball: BasePart?
+		for _ = 1, 25 do
+			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
+			if ball then break end
+			task.wait(0.04)
+		end
+		if not ball then return end
+		activeBall = ball
+		setBallCanTouch(ball, false)
+		task.delay(0.95, function() if activeBall == ball then setBallCanTouch(ball, true) end end)
+
+		local startedAt = os.clock()
+		local MAX_T = 10.1
+		local smoothedVel = Vector3.zero
+		local toGoal = Vector3.new(goalPos.X - ball.Position.X, 0, goalPos.Z - ball.Position.Z)
+		local forward = toGoal.Magnitude > 1 and toGoal.Unit or root.CFrame.LookVector
+		local right = Vector3.new(-forward.Z, 0, forward.X)
+
+		local weaveCount = 6
+		local side = 1
+		for i = 1, weaveCount do
+			if (os.clock() - startedAt) > MAX_T - 1.5 then break end
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local remaining = Vector3.new(goalPos.X - ball.Position.X, 0, goalPos.Z - ball.Position.Z).Magnitude
+			local hop = math.clamp(remaining / (weaveCount - i + 2.5), 14, 26)
+			local height = 2.2 + math.sin(i) * 1.8 -- stays low
+			local target = ball.Position + forward * hop + right * (side * (16 + i)) + Vector3.new(0, height, 0)
+
+			-- Avoid nearby enemies a bit
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= player and plr.Character then
+					local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+					if hrp and (hrp.Position - target).Magnitude < 11 then
+						target = target + right * (side * 9)
+						break
+					end
+				end
+			end
+
+			side = -side
+			local segDur = 0.62
+			local segStart = ball.Position
+			local elapsed = 0
+			while elapsed < segDur and (os.clock() - startedAt) < MAX_T do
+				local dt = RunService.Heartbeat:Wait()
+				elapsed += dt
+				ball = findBallPart() or ball
+				activeBall = ball
+
+				local u = math.clamp(elapsed / segDur, 0, 1)
+				local ctrl = segStart:Lerp(target, 0.5) + Vector3.new(0, 5, 0)
+				local inv = 1 - u
+				local desiredPos = (inv * inv) * segStart + (2 * inv * u) * ctrl + (u * u) * target
+				local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+				smoothedVel = smoothedVel:Lerp(desiredVel * 0.8, math.clamp(dt * 17, 0, 1))
+				local bv, bg = ensureMovers(ball)
+				bv.Velocity = smoothedVel
+			end
+		end
+
+		-- Final rise + curve into goal
+		local finalDur = math.clamp(2.6, 1.0, MAX_T - (os.clock() - startedAt))
+		local finalStart = ball.Position
+		local sideSign = side
+		local finalTarget = Vector3.new(goalPos.X, goalPos.Y + 3.8, goalPos.Z)
+		local ctrl = finalStart:Lerp(finalTarget, 0.5) + right * (sideSign * 28) + Vector3.new(0, 24, 0)
+		local elapsed = 0
+		while elapsed < finalDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / finalDur, 0, 1)
+			local inv = 1 - u
+			local desiredPos = (inv * inv) * finalStart + (2 * inv * u) * ctrl + (u * u) * finalTarget
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.7, math.clamp(dt * 16, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 12, 0, 1))
+			end
+		end
+	end)
+
+	if not ok then warn("[PhantomWeave] Error:", err) end
+	cleanup(activeBall)
+end
+
+-- 15) Comet Slam â€“ fast high-angle launch that finishes with a hard downward slam near goal
+local function runCometSlam()
+	if isBusy then return end
+	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local goalPos = getEnemyGoalPosition()
+	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
+
+	isBusy = true
+	setButtonsLocked(true, "Comet")
+
+	local ok, err = pcall(function()
+		playAnim(humanoid, NEW_ANIM_B)
+		task.wait(0.4)
+		fireShoot()
+
+		local ball: BasePart?
+		for _ = 1, 25 do
+			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
+			if ball then break end
+			task.wait(0.04)
+		end
+		if not ball then return end
+		activeBall = ball
+		setBallCanTouch(ball, false)
+		task.delay(1.0, function() if activeBall == ball then setBallCanTouch(ball, true) end end)
+
+		local startedAt = os.clock()
+		local MAX_T = 9.9
+		local smoothedVel = Vector3.zero
+		local toGoal = Vector3.new(goalPos.X - ball.Position.X, 0, goalPos.Z - ball.Position.Z)
+		local forward = toGoal.Magnitude > 1 and toGoal.Unit or root.CFrame.LookVector
+		local right = Vector3.new(-forward.Z, 0, forward.X)
+		local side = (math.random() > 0.5) and 1 or -1
+
+		-- Long high comet arc
+		local arcDur = 4.2
+		local startPos = ball.Position
+		local apex = startPos:Lerp(goalPos, 0.5) + Vector3.new(0, 62, 0) + right * (side * 20)
+		local nearGoal = Vector3.new(goalPos.X, goalPos.Y + 18, goalPos.Z) + right * (side * 8)
+		local elapsed = 0
+		while elapsed < arcDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / arcDur, 0, 1)
+			local inv = 1 - u
+			local desiredPos = (inv * inv) * startPos + (2 * inv * u) * apex + (u * u) * nearGoal
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 0.75, math.clamp(dt * 15, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+			if smoothedVel.Magnitude > 2 then
+				bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 12, 0, 1))
+			end
+		end
+
+		-- Hard downward slam
+		local slamDur = math.clamp(2.0, 0.8, MAX_T - (os.clock() - startedAt))
+		local slamStart = ball.Position
+		local slamTarget = Vector3.new(goalPos.X, goalPos.Y + 2.2, goalPos.Z)
+		elapsed = 0
+		while elapsed < slamDur and (os.clock() - startedAt) < MAX_T do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			ball = findBallPart() or ball
+			activeBall = ball
+
+			local u = math.clamp(elapsed / slamDur, 0, 1)
+			local desiredPos = slamStart:Lerp(slamTarget, u * u)
+			local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1/60)
+			smoothedVel = smoothedVel:Lerp(desiredVel * 1.05, math.clamp(dt * 22, 0, 1))
+			local bv, bg = ensureMovers(ball)
+			bv.Velocity = smoothedVel
+		end
+	end)
+
+	if not ok then warn("[CometSlam] Error:", err) end
+	cleanup(activeBall)
+end
+
 -- Compact, individually-toggleable buttons for the Custom Skills tab.
 local abilityGui: ScreenGui? = nil
 local abilityHolder: Frame? = nil
@@ -2993,6 +3839,71 @@ local abilitySpecs = {
         name = "GoalMirageButton",
         color = Color3.fromRGB(255, 220, 90),
         fn = runGoalMirage,
+    },
+    -- NEW SKILLS
+    {
+        key = "Orbital",
+        toggle = "SkillOrbitalRing",
+        text = "Orbital Ring",
+        name = "OrbitalRingButton",
+        color = Color3.fromRGB(180, 80, 255),
+        fn = runOrbitalRing,
+    },
+    {
+        key = "Vortex",
+        toggle = "SkillVortexSpiral",
+        text = "Vortex Spiral",
+        name = "VortexSpiralButton",
+        color = Color3.fromRGB(60, 200, 255),
+        fn = runVortexSpiral,
+    },
+    {
+        key = "Lightning",
+        toggle = "SkillLightningZigzag",
+        text = "Lightning Zigzag",
+        name = "LightningZigzagButton",
+        color = Color3.fromRGB(255, 230, 60),
+        fn = runLightningZigzag,
+    },
+    {
+        key = "Boomerang",
+        toggle = "SkillBoomerangCurve",
+        text = "Boomerang Curve",
+        name = "BoomerangCurveButton",
+        color = Color3.fromRGB(255, 120, 40),
+        fn = runBoomerangCurve,
+    },
+    {
+        key = "Slingshot",
+        toggle = "SkillSlingshotArc",
+        text = "Slingshot Arc",
+        name = "SlingshotArcButton",
+        color = Color3.fromRGB(100, 255, 140),
+        fn = runSlingshotArc,
+    },
+    {
+        key = "Tornado",
+        toggle = "SkillTornadoDrop",
+        text = "Tornado Drop",
+        name = "TornadoDropButton",
+        color = Color3.fromRGB(160, 100, 255),
+        fn = runTornadoDrop,
+    },
+    {
+        key = "Phantom",
+        toggle = "SkillPhantomWeave",
+        text = "Phantom Weave",
+        name = "PhantomWeaveButton",
+        color = Color3.fromRGB(200, 200, 255),
+        fn = runPhantomWeave,
+    },
+    {
+        key = "Comet",
+        toggle = "SkillCometSlam",
+        text = "Comet Slam",
+        name = "CometSlamButton",
+        color = Color3.fromRGB(255, 90, 60),
+        fn = runCometSlam,
     },
 }
 
@@ -3188,6 +4099,71 @@ SkillsGroup:AddToggle("SkillGoalMirage", {
     Default = false,
     Callback = function(value)
         setAbilityButtonVisible("AnkleWall", value)
+    end,
+})
+
+-- New skill toggles
+SkillsGroup:AddToggle("SkillOrbitalRing", {
+    Text = "Orbital Ring Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Orbital", value)
+    end,
+})
+
+SkillsGroup:AddToggle("SkillVortexSpiral", {
+    Text = "Vortex Spiral Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Vortex", value)
+    end,
+})
+
+SkillsGroup:AddToggle("SkillLightningZigzag", {
+    Text = "Lightning Zigzag Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Lightning", value)
+    end,
+})
+
+SkillsGroup:AddToggle("SkillBoomerangCurve", {
+    Text = "Boomerang Curve Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Boomerang", value)
+    end,
+})
+
+SkillsGroup:AddToggle("SkillSlingshotArc", {
+    Text = "Slingshot Arc Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Slingshot", value)
+    end,
+})
+
+SkillsGroup:AddToggle("SkillTornadoDrop", {
+    Text = "Tornado Drop Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Tornado", value)
+    end,
+})
+
+SkillsGroup:AddToggle("SkillPhantomWeave", {
+    Text = "Phantom Weave Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Phantom", value)
+    end,
+})
+
+SkillsGroup:AddToggle("SkillCometSlam", {
+    Text = "Comet Slam Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Comet", value)
     end,
 })
 
