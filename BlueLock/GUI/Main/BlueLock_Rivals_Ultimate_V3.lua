@@ -1575,24 +1575,33 @@ local AutoDiveBallPart = nil
 local AutoDiveAnimationTrack = nil
 local AutoDiveBurstApplied = false
 local AutoDiveHadBallInWorkspace = false
+local AutoDiveCurrentBurstSpeed = 125
+local AutoDiveCurrentMinSpeed = 45
 
--- Tuning
+-- Tuning (Normal)
 local AUTO_DIVE_MAX_RANGE = 55
 local AUTO_DIVE_TRIGGER_RANGE = 30
-local AUTO_DIVE_BURST_SPEED = 105
-local AUTO_DIVE_MIN_SPEED = 36
+local AUTO_DIVE_BURST_SPEED = 125
+local AUTO_DIVE_MIN_SPEED = 45
 local AUTO_DIVE_HOP_VELOCITY = 26
 local AUTO_DIVE_MAX_TIME = 0.65
 local AUTO_DIVE_AIR_HANG_MIN = 0.25
 local AUTO_DIVE_AIR_HANG_MAX = 0.50
 local AUTO_DIVE_FOLLOWTHROUGH_TIME = 0.22
-local AUTO_DIVE_FOLLOWTHROUGH_SPEED = 42
+local AUTO_DIVE_FOLLOWTHROUGH_SPEED = 48
 local AUTO_DIVE_COOLDOWN = 0.30
 local AUTO_DIVE_MIN_APPROACH = 0.12
 local AUTO_DIVE_GOAL_CLEARANCE = 1.6
 local AUTO_DIVE_MIN_LATERAL_RATIO = 0.78
 local AUTO_DIVE_MAX_FORWARD_RATIO = 0.45
 local AUTO_DIVE_REQUIRE_GK_STATE = true
+
+-- Tuning (Fast / Strong incoming shots)
+local AUTO_DIVE_FAST_BALL_SPEED = 65
+local AUTO_DIVE_FAST_MAX_RANGE = 80
+local AUTO_DIVE_FAST_TRIGGER_RANGE = 45
+local AUTO_DIVE_FAST_BURST_SPEED = 160
+local AUTO_DIVE_FAST_MIN_SPEED = 62
 
 local DIVE_ANIM_RIGHT = "18694492159"
 local DIVE_ANIM_LEFT = "18694489186"
@@ -1702,7 +1711,7 @@ local function GetPredictedIntercept(ballPart, root)
 	local goalBoxes = GetAutoDiveGoalBoxes()
 
 	local dt = 0.03
-	local maxT = 0.65
+	local maxT = 0.70
 	local curPos = pos
 	local curVel = vel
 	local bestPos = pos
@@ -1799,8 +1808,8 @@ local function ApplyDiveVelocity(root, targetPos, isFirstFrame, inAirHang)
 	AutoDiveDiveDir = dir
 
 	local speed = isFirstFrame
-		and math.clamp(dist * 12, AUTO_DIVE_MIN_SPEED, AUTO_DIVE_BURST_SPEED)
-		or math.clamp(dist * 8.5, AUTO_DIVE_MIN_SPEED * 0.85, AUTO_DIVE_BURST_SPEED * 0.92)
+		and math.clamp(dist * 13, AutoDiveCurrentMinSpeed, AutoDiveCurrentBurstSpeed)
+		or math.clamp(dist * 9.5, AutoDiveCurrentMinSpeed * 0.85, AutoDiveCurrentBurstSpeed * 0.92)
 
 	local verticalVel = root.AssemblyLinearVelocity.Y
 	if isFirstFrame then
@@ -1923,13 +1932,17 @@ local function StartAutoDive()
 		local football, ballPart, inWorkspace = GetAutoDiveFootball()
 		if not football or not ballPart or not inWorkspace then return end
 
-		local toPlayer = root.Position - ballPart.Position
-		local distance = toPlayer.Magnitude
-		if distance > AUTO_DIVE_MAX_RANGE or distance < 0.01 then return end
-
 		local vel = ballPart.AssemblyLinearVelocity
 		local speed = vel.Magnitude
 		if speed < 10 then return end
+
+		local isFastShot = speed >= AUTO_DIVE_FAST_BALL_SPEED
+		local activeMaxRange = isFastShot and AUTO_DIVE_FAST_MAX_RANGE or AUTO_DIVE_MAX_RANGE
+		local activeTriggerRange = isFastShot and AUTO_DIVE_FAST_TRIGGER_RANGE or AUTO_DIVE_TRIGGER_RANGE
+
+		local toPlayer = root.Position - ballPart.Position
+		local distance = toPlayer.Magnitude
+		if distance > activeMaxRange or distance < 0.01 then return end
 
 		local approaching = vel:Dot(toPlayer.Unit) > speed * AUTO_DIVE_MIN_APPROACH
 		if not approaching then return end
@@ -1937,7 +1950,15 @@ local function StartAutoDive()
 		local predicted, tHit = GetPredictedIntercept(ballPart, root)
 		local distToIntercept = (predicted - root.Position).Magnitude
 
-		if distance <= AUTO_DIVE_TRIGGER_RANGE and distToIntercept <= 28 and tHit <= 0.65 then
+		if distance <= activeTriggerRange and distToIntercept <= (isFastShot and 36 or 28) and tHit <= (isFastShot and 0.72 or 0.65) then
+			-- Jump immediately before starting the dive if grounded (no wait)
+			if humanoid.FloorMaterial ~= Enum.Material.Air then
+				humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+			end
+
+			AutoDiveCurrentBurstSpeed = isFastShot and AUTO_DIVE_FAST_BURST_SPEED or AUTO_DIVE_BURST_SPEED
+			AutoDiveCurrentMinSpeed = isFastShot and AUTO_DIVE_FAST_MIN_SPEED or AUTO_DIVE_MIN_SPEED
+
 			local extraHang = AUTO_DIVE_AIR_HANG_MIN
 				+ math.random() * (AUTO_DIVE_AIR_HANG_MAX - AUTO_DIVE_AIR_HANG_MIN)
 
