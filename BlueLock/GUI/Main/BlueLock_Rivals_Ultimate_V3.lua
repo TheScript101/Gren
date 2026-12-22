@@ -1590,6 +1590,7 @@ LocalPlayerGroup:AddButton({
     end,
     Tooltip = "Instantly restores the camera to your character.",
 })
+
 --==================================================
 -- AUTO DIVE
 --==================================================
@@ -1608,16 +1609,16 @@ local AutoDiveBallPart = nil
 local AutoDiveAnimationTrack = nil
 local AutoDiveBurstApplied = false
 local AutoDiveHadBallInWorkspace = false
-local AutoDiveCurrentBurstSpeed = 128
-local AutoDiveCurrentMinSpeed = 48
+local AutoDiveCurrentBurstSpeed = 125
+local AutoDiveCurrentMinSpeed = 45
 local AutoDiveInitialGoalDist = math.huge
 local AutoDiveInitialGoalCenter = nil
 
 -- Tuning (Normal)
 local AUTO_DIVE_MAX_RANGE = 55
-local AUTO_DIVE_TRIGGER_RANGE = 32
-local AUTO_DIVE_BURST_SPEED = 128
-local AUTO_DIVE_MIN_SPEED = 48
+local AUTO_DIVE_TRIGGER_RANGE = 30
+local AUTO_DIVE_BURST_SPEED = 125
+local AUTO_DIVE_MIN_SPEED = 45
 local AUTO_DIVE_HOP_VELOCITY = 26
 local AUTO_DIVE_MAX_TIME = 0.95
 local AUTO_DIVE_AIR_HANG_MIN = 0.25
@@ -1634,15 +1635,15 @@ local AUTO_DIVE_MAX_FORWARD_RATIO = 0.45
 local AUTO_DIVE_REQUIRE_GK_STATE = true
 
 -- Post-rebound / rebound-away guard
-local AUTO_DIVE_REBOUND_GOAL_MARGIN = 6.0
-local AUTO_DIVE_REBOUND_AWAY_DOT = -0.20
+local AUTO_DIVE_REBOUND_GOAL_MARGIN = 6.0   -- Cancel latch if ball moves this much farther from goal
+local AUTO_DIVE_REBOUND_AWAY_DOT = -0.20    -- Cancel if ball velocity points away from nearest goal
 
 -- Tuning (Fast / Strong incoming shots)
 local AUTO_DIVE_FAST_BALL_SPEED = 65
 local AUTO_DIVE_FAST_MAX_RANGE = 80
 local AUTO_DIVE_FAST_TRIGGER_RANGE = 45
-local AUTO_DIVE_FAST_BURST_SPEED = 162
-local AUTO_DIVE_FAST_MIN_SPEED = 64
+local AUTO_DIVE_FAST_BURST_SPEED = 160
+local AUTO_DIVE_FAST_MIN_SPEED = 62
 
 local DIVE_ANIM_RIGHT = "18694492159"
 local DIVE_ANIM_LEFT = "18694489186"
@@ -1739,10 +1740,12 @@ local function IsReboundingAwayFromGoal(ballPart, goalBoxes, initialGoalPos, ini
 		return false
 	end
 
+	-- If the ball bounced off the post and is now farther from the goal than when we started
 	if initialGoalDist < math.huge and nearestDist > initialGoalDist + AUTO_DIVE_REBOUND_GOAL_MARGIN then
 		return true
 	end
 
+	-- Check velocity away from the locked goal (or nearest goal)
 	local refGoal = initialGoalPos or nearestPos
 	local toGoal = refGoal - ballPart.Position
 	if toGoal.Magnitude > 0.01 then
@@ -1803,7 +1806,7 @@ local function GetPredictedIntercept(ballPart, root, goalBoxes)
 	local gravity = Vector3.new(0, -Workspace.Gravity * gravScale, 0)
 	goalBoxes = goalBoxes or GetAutoDiveGoalBoxes()
 
-	local dt = 0.025
+	local dt = 0.03
 	local maxT = 0.70
 	local curPos = pos
 	local curVel = vel
@@ -1821,7 +1824,7 @@ local function GetPredictedIntercept(ballPart, root, goalBoxes)
 		for _, box in ipairs(goalBoxes) do
 			local tHit, clampedPos = IntersectGoalPlane(curPos, nextPos, box)
 			if tHit and clampedPos then
-				return clampedPos, math.max(0.02, t - dt + tHit * dt)
+				return clampedPos, math.max(0.03, t - dt + tHit * dt)
 			end
 		end
 
@@ -1907,8 +1910,8 @@ local function ApplyDiveVelocity(root, targetPos, isFirstFrame, inAirHang)
 	AutoDiveDiveDir = dir
 
 	local speed = isFirstFrame
-		and math.clamp(dist * 13.5, AutoDiveCurrentMinSpeed, AutoDiveCurrentBurstSpeed)
-		or math.clamp(dist * 10, AutoDiveCurrentMinSpeed * 0.85, AutoDiveCurrentBurstSpeed * 0.92)
+		and math.clamp(dist * 13, AutoDiveCurrentMinSpeed, AutoDiveCurrentBurstSpeed)
+		or math.clamp(dist * 9.5, AutoDiveCurrentMinSpeed * 0.85, AutoDiveCurrentBurstSpeed * 0.92)
 
 	local verticalVel = root.AssemblyLinearVelocity.Y
 	if isFirstFrame then
@@ -2001,6 +2004,7 @@ local function StartAutoDive()
 					AutoDiveBallPart = livePart
 					AutoDiveTarget = GetPredictedIntercept(livePart, root, goalBoxes)
 				else
+					-- Stop latching onto post rebounds moving back out from the goal
 					AutoDiveBallPart = nil
 				end
 
