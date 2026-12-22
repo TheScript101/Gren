@@ -1604,46 +1604,50 @@ local AutoDiveHangUntil = 0
 local AutoDiveFollowThroughUntil = 0
 local AutoDiveStartedAt = 0
 local AutoDiveDiveDir = Vector3.zero
+local AutoDiveAnchorPos = Vector3.zero
 local AutoDiveTarget = nil
 local AutoDiveBallPart = nil
 local AutoDiveAnimationTrack = nil
 local AutoDiveBurstApplied = false
 local AutoDiveHadBallInWorkspace = false
-local AutoDiveCurrentBurstSpeed = 125
-local AutoDiveCurrentMinSpeed = 45
+local AutoDiveCurrentBurstSpeed = 118
+local AutoDiveCurrentMinSpeed = 44
 local AutoDiveInitialGoalDist = math.huge
 local AutoDiveInitialGoalCenter = nil
 
 -- Tuning (Normal)
-local AUTO_DIVE_MAX_RANGE = 55
-local AUTO_DIVE_TRIGGER_RANGE = 30
-local AUTO_DIVE_BURST_SPEED = 125
-local AUTO_DIVE_MIN_SPEED = 45
-local AUTO_DIVE_HOP_VELOCITY = 26
-local AUTO_DIVE_MAX_TIME = 0.95
+local AUTO_DIVE_MAX_RANGE = 52
+local AUTO_DIVE_TRIGGER_RANGE = 28
+local AUTO_DIVE_MAX_DIVE_DIST = 14.5       -- Prevents post-to-post / blatant cross-goal leaps
+local AUTO_DIVE_BURST_SPEED = 118
+local AUTO_DIVE_MIN_SPEED = 44
+local AUTO_DIVE_HOP_VELOCITY = 24
+local AUTO_DIVE_MAX_TIME = 0.88
 local AUTO_DIVE_AIR_HANG_MIN = 0.25
-local AUTO_DIVE_AIR_HANG_MAX = 0.50
-local AUTO_DIVE_BALL_LOCK_TIME = 0.50
-local AUTO_DIVE_PING_OVERSHOOT = 5.5
-local AUTO_DIVE_FOLLOWTHROUGH_TIME = 0.22
-local AUTO_DIVE_FOLLOWTHROUGH_SPEED = 48
+local AUTO_DIVE_AIR_HANG_MAX = 0.45
+local AUTO_DIVE_BALL_LOCK_TIME = 0.45
+local AUTO_DIVE_PING_OVERSHOOT = 3.2       -- Subtle ping cushion (kept tight so you don't overshoot past catch)
+local AUTO_DIVE_FOLLOWTHROUGH_TIME = 0.20
+local AUTO_DIVE_FOLLOWTHROUGH_SPEED = 42
 local AUTO_DIVE_COOLDOWN = 0.30
 local AUTO_DIVE_MIN_APPROACH = 0.12
-local AUTO_DIVE_GOAL_CLEARANCE = 1.6
+local AUTO_DIVE_GOAL_CLEARANCE = 1.15
 local AUTO_DIVE_MIN_LATERAL_RATIO = 0.78
-local AUTO_DIVE_MAX_FORWARD_RATIO = 0.45
+local AUTO_DIVE_MAX_FORWARD_RATIO = 0.42
 local AUTO_DIVE_REQUIRE_GK_STATE = true
 
 -- Post-rebound / rebound-away guard
-local AUTO_DIVE_REBOUND_GOAL_MARGIN = 6.0   -- Cancel latch if ball moves this much farther from goal
-local AUTO_DIVE_REBOUND_AWAY_DOT = -0.20    -- Cancel if ball velocity points away from nearest goal
+local AUTO_DIVE_REBOUND_GOAL_MARGIN = 5.5
+local AUTO_DIVE_REBOUND_AWAY_DOT = -0.18
 
--- Tuning (Fast / Strong incoming shots)
+-- Tuning (Fast / Strong & Close-Range Cannons)
 local AUTO_DIVE_FAST_BALL_SPEED = 65
-local AUTO_DIVE_FAST_MAX_RANGE = 80
-local AUTO_DIVE_FAST_TRIGGER_RANGE = 45
-local AUTO_DIVE_FAST_BURST_SPEED = 160
-local AUTO_DIVE_FAST_MIN_SPEED = 62
+local AUTO_DIVE_FAST_MAX_RANGE = 78
+local AUTO_DIVE_FAST_TRIGGER_RANGE = 42
+local AUTO_DIVE_FAST_BURST_SPEED = 148
+local AUTO_DIVE_FAST_MIN_SPEED = 58
+local AUTO_DIVE_CLOSE_SHOT_DIST = 22
+local AUTO_DIVE_CLOSE_FAST_SPEED = 52
 
 local DIVE_ANIM_RIGHT = "18694492159"
 local DIVE_ANIM_LEFT = "18694489186"
@@ -1740,12 +1744,10 @@ local function IsReboundingAwayFromGoal(ballPart, goalBoxes, initialGoalPos, ini
 		return false
 	end
 
-	-- If the ball bounced off the post and is now farther from the goal than when we started
 	if initialGoalDist < math.huge and nearestDist > initialGoalDist + AUTO_DIVE_REBOUND_GOAL_MARGIN then
 		return true
 	end
 
-	-- Check velocity away from the locked goal (or nearest goal)
 	local refGoal = initialGoalPos or nearestPos
 	local toGoal = refGoal - ballPart.Position
 	if toGoal.Magnitude > 0.01 then
@@ -1762,7 +1764,7 @@ local function IntersectGoalPlane(p0, p1, box)
 	local lp0 = box.cframe:PointToObjectSpace(p0)
 	local lp1 = box.cframe:PointToObjectSpace(p1)
 	local dir = lp1 - lp0
-	local half = box.size * 0.5 + Vector3.new(0.4, 0.4, 0.4)
+	local half = box.size * 0.5 + Vector3.new(0.35, 0.35, 0.35)
 
 	local tMin, tMax = 0, 1
 	local axes = {
@@ -1792,7 +1794,19 @@ local function IntersectGoalPlane(p0, p1, box)
 	return nil, nil
 end
 
-local function GetPredictedIntercept(ballPart, root, goalBoxes)
+-- Clamps a candidate intercept inside a realistic keeper reach radius around anchorPos
+local function ClampToReachEnvelope(rootPos, anchorPos, candidatePos)
+	local delta = candidatePos - anchorPos
+	local flat = Vector3.new(delta.X, 0, delta.Z)
+	local maxReach = AUTO_DIVE_MAX_DIVE_DIST
+	if flat.Magnitude > maxReach then
+		flat = flat.Unit * maxReach
+	end
+	local clampedY = math.clamp(candidatePos.Y, rootPos.Y - 2.0, rootPos.Y + 6.5)
+	return Vector3.new(anchorPos.X + flat.X, clampedY, anchorPos.Z + flat.Z)
+end
+
+local function GetPredictedIntercept(ballPart, root, goalBoxes, isCloseFast)
 	local pos = ballPart.Position
 	local vel = ballPart.AssemblyLinearVelocity
 	local angVel = ballPart.AssemblyAngularVelocity
@@ -1806,8 +1820,8 @@ local function GetPredictedIntercept(ballPart, root, goalBoxes)
 	local gravity = Vector3.new(0, -Workspace.Gravity * gravScale, 0)
 	goalBoxes = goalBoxes or GetAutoDiveGoalBoxes()
 
-	local dt = 0.03
-	local maxT = 0.70
+	local dt = isCloseFast and 0.02 or 0.03
+	local maxT = isCloseFast and 0.42 or 0.68
 	local curPos = pos
 	local curVel = vel
 	local bestPos = pos
@@ -1824,7 +1838,7 @@ local function GetPredictedIntercept(ballPart, root, goalBoxes)
 		for _, box in ipairs(goalBoxes) do
 			local tHit, clampedPos = IntersectGoalPlane(curPos, nextPos, box)
 			if tHit and clampedPos then
-				return clampedPos, math.max(0.03, t - dt + tHit * dt)
+				return clampedPos, math.max(0.02, t - dt + tHit * dt)
 			end
 		end
 
@@ -1837,6 +1851,12 @@ local function GetPredictedIntercept(ballPart, root, goalBoxes)
 
 		curPos = nextPos
 		curVel = nextVel
+	end
+
+	-- Blend slightly toward direct ball center on close fast shots for cleaner glove contact
+	if isCloseFast then
+		local directLead = pos + vel * math.min(0.14, (root.Position - pos).Magnitude / math.max(speed, 1))
+		bestPos = bestPos:Lerp(directLead, 0.45)
 	end
 
 	return bestPos, bestT
@@ -1901,29 +1921,35 @@ local function FireDiveRemote()
 	end)
 end
 
-local function ApplyDiveVelocity(root, targetPos, isFirstFrame, inAirHang)
+local function ApplyDiveVelocity(root, targetPos, isFirstFrame, inAirHang, elapsed)
 	local delta = targetPos - root.Position
 	local flat = Vector3.new(delta.X, 0, delta.Z)
-	local dist = flat.Magnitude
+	local dist = math.min(flat.Magnitude, AUTO_DIVE_MAX_DIVE_DIST)
 
-	local dir = ComputeLateralDiveDir(root, targetPos)
-	AutoDiveDiveDir = dir
+	local desiredDir = ComputeLateralDiveDir(root, targetPos)
+	if isFirstFrame or AutoDiveDiveDir.Magnitude < 0.01 then
+		AutoDiveDiveDir = desiredDir
+	else
+		-- Dampen mid-air direction snaps so the dive stays natural rather than blatant
+		local steerAlpha = elapsed < 0.18 and 0.45 or 0.18
+		AutoDiveDiveDir = AutoDiveDiveDir:Lerp(desiredDir, steerAlpha).Unit
+	end
 
 	local speed = isFirstFrame
-		and math.clamp(dist * 13, AutoDiveCurrentMinSpeed, AutoDiveCurrentBurstSpeed)
-		or math.clamp(dist * 9.5, AutoDiveCurrentMinSpeed * 0.85, AutoDiveCurrentBurstSpeed * 0.92)
+		and math.clamp(dist * 12.5, AutoDiveCurrentMinSpeed, AutoDiveCurrentBurstSpeed)
+		or math.clamp(dist * 8.5, AutoDiveCurrentMinSpeed * 0.78, AutoDiveCurrentBurstSpeed * 0.86)
 
 	local verticalVel = root.AssemblyLinearVelocity.Y
 	if isFirstFrame then
-		local heightDiff = math.clamp((targetPos.Y - root.Position.Y) * 1.65, 10, AUTO_DIVE_HOP_VELOCITY)
+		local heightDiff = math.clamp((targetPos.Y - root.Position.Y) * 1.55, 10, AUTO_DIVE_HOP_VELOCITY)
 		verticalVel = math.max(verticalVel, heightDiff)
 	elseif inAirHang then
 		if verticalVel < 3.5 then
-			verticalVel = math.min(verticalVel + 4.0, 4.5)
+			verticalVel = math.min(verticalVel + 3.8, 4.2)
 		end
 	end
 
-	root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, verticalVel, dir.Z * speed)
+	root.AssemblyLinearVelocity = Vector3.new(AutoDiveDiveDir.X * speed, verticalVel, AutoDiveDiveDir.Z * speed)
 end
 
 local function ResetAutoDiveState(cooldownUntil)
@@ -1937,6 +1963,7 @@ local function ResetAutoDiveState(cooldownUntil)
 	AutoDiveStartedAt = 0
 	AutoDiveInitialGoalDist = math.huge
 	AutoDiveInitialGoalCenter = nil
+	AutoDiveAnchorPos = Vector3.zero
 	AutoDiveDiveDir = Vector3.zero
 	if cooldownUntil then
 		AutoDiveReadyAt = cooldownUntil
@@ -2000,23 +2027,28 @@ local function StartAutoDive()
 				local canTrackBall = livePart and livePart.Parent
 					and not IsReboundingAwayFromGoal(livePart, goalBoxes, AutoDiveInitialGoalCenter, AutoDiveInitialGoalDist)
 
+				local elapsed = now - AutoDiveStartedAt
+				local baseTarget = AutoDiveTarget
+
 				if canTrackBall then
 					AutoDiveBallPart = livePart
-					AutoDiveTarget = GetPredictedIntercept(livePart, root, goalBoxes)
+					local isCloseFast = (livePart.Position - root.Position).Magnitude <= AUTO_DIVE_CLOSE_SHOT_DIST
+						and livePart.AssemblyLinearVelocity.Magnitude >= AUTO_DIVE_CLOSE_FAST_SPEED
+					local rawIntercept = GetPredictedIntercept(livePart, root, goalBoxes, isCloseFast)
+					baseTarget = ClampToReachEnvelope(root.Position, AutoDiveAnchorPos, rawIntercept)
+					AutoDiveTarget = baseTarget
 				else
-					-- Stop latching onto post rebounds moving back out from the goal
 					AutoDiveBallPart = nil
 				end
 
-				if AutoDiveTarget then
-					local diveDir = ComputeLateralDiveDir(root, AutoDiveTarget)
-					local elapsed = now - AutoDiveStartedAt
-					local finalTarget = AutoDiveTarget
+				if baseTarget then
+					local finalTarget = baseTarget
 					if canTrackBall and elapsed >= AUTO_DIVE_BALL_LOCK_TIME then
 						local pushAlpha = math.clamp((elapsed - AUTO_DIVE_BALL_LOCK_TIME) / 0.25, 0, 1)
-						finalTarget = finalTarget + diveDir * (AUTO_DIVE_PING_OVERSHOOT * pushAlpha)
+						local candidate = baseTarget + AutoDiveDiveDir * (AUTO_DIVE_PING_OVERSHOOT * pushAlpha)
+						finalTarget = ClampToReachEnvelope(root.Position, AutoDiveAnchorPos, candidate)
 					end
-					ApplyDiveVelocity(root, finalTarget, not AutoDiveBurstApplied, now < AutoDiveHangUntil)
+					ApplyDiveVelocity(root, finalTarget, not AutoDiveBurstApplied, now < AutoDiveHangUntil, elapsed)
 					AutoDiveBurstApplied = true
 				end
 			else
@@ -2038,21 +2070,29 @@ local function StartAutoDive()
 		local speed = vel.Magnitude
 		if speed < 10 then return end
 
-		local isFastShot = speed >= AUTO_DIVE_FAST_BALL_SPEED
-		local activeMaxRange = isFastShot and AUTO_DIVE_FAST_MAX_RANGE or AUTO_DIVE_MAX_RANGE
-		local activeTriggerRange = isFastShot and AUTO_DIVE_FAST_TRIGGER_RANGE or AUTO_DIVE_TRIGGER_RANGE
-
 		local toPlayer = root.Position - ballPart.Position
 		local distance = toPlayer.Magnitude
+		local isCloseFast = distance <= AUTO_DIVE_CLOSE_SHOT_DIST and speed >= AUTO_DIVE_CLOSE_FAST_SPEED
+		local isFastShot = speed >= AUTO_DIVE_FAST_BALL_SPEED or isCloseFast
+
+		local activeMaxRange = isFastShot and AUTO_DIVE_FAST_MAX_RANGE or AUTO_DIVE_MAX_RANGE
+		local activeTriggerRange = isFastShot
+			and (isCloseFast and math.max(AUTO_DIVE_FAST_TRIGGER_RANGE, distance + 1) or AUTO_DIVE_FAST_TRIGGER_RANGE)
+			or AUTO_DIVE_TRIGGER_RANGE
+
 		if distance > activeMaxRange or distance < 0.01 then return end
 
 		local approaching = vel:Dot(toPlayer.Unit) > speed * AUTO_DIVE_MIN_APPROACH
 		if not approaching then return end
 
-		local predicted, tHit = GetPredictedIntercept(ballPart, root, goalBoxes)
+		local rawPredicted, tHit = GetPredictedIntercept(ballPart, root, goalBoxes, isCloseFast)
+		local predicted = ClampToReachEnvelope(root.Position, root.Position, rawPredicted)
 		local distToIntercept = (predicted - root.Position).Magnitude
 
-		if distance <= activeTriggerRange and distToIntercept <= (isFastShot and 36 or 28) and tHit <= (isFastShot and 0.72 or 0.65) then
+		local maxInterceptDist = isFastShot and 34 or 26
+		local maxTHit = isCloseFast and 0.55 or (isFastShot and 0.72 or 0.65)
+
+		if distance <= activeTriggerRange and distToIntercept <= maxInterceptDist and tHit <= maxTHit then
 			if humanoid.FloorMaterial ~= Enum.Material.Air then
 				humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
 			end
@@ -2065,6 +2105,7 @@ local function StartAutoDive()
 			local extraHang = AUTO_DIVE_AIR_HANG_MIN
 				+ math.random() * (AUTO_DIVE_AIR_HANG_MAX - AUTO_DIVE_AIR_HANG_MIN)
 
+			AutoDiveAnchorPos = root.Position
 			AutoDiveInitialGoalCenter = goalCenter
 			AutoDiveInitialGoalDist = goalDist
 			AutoDiveTarget = predicted
@@ -2080,7 +2121,7 @@ local function StartAutoDive()
 			AutoDiveDiveDir = ComputeLateralDiveDir(root, predicted)
 
 			AutoDiveAnimationTrack = PlayDiveAnimation(humanoid, root, predicted)
-			ApplyDiveVelocity(root, predicted, true, true)
+			ApplyDiveVelocity(root, predicted, true, true, 0)
 			AutoDiveBurstApplied = true
 			FireDiveRemote()
 		end
