@@ -1569,6 +1569,7 @@ local AutoDiveReadyAt = 0
 local AutoDiveActiveUntil = 0
 local AutoDiveHangUntil = 0
 local AutoDiveFollowThroughUntil = 0
+local AutoDiveStartedAt = 0
 local AutoDiveDiveDir = Vector3.zero
 local AutoDiveTarget = nil
 local AutoDiveBallPart = nil
@@ -1584,9 +1585,11 @@ local AUTO_DIVE_TRIGGER_RANGE = 30
 local AUTO_DIVE_BURST_SPEED = 125
 local AUTO_DIVE_MIN_SPEED = 45
 local AUTO_DIVE_HOP_VELOCITY = 26
-local AUTO_DIVE_MAX_TIME = 0.65
+local AUTO_DIVE_MAX_TIME = 0.95
 local AUTO_DIVE_AIR_HANG_MIN = 0.25
 local AUTO_DIVE_AIR_HANG_MAX = 0.50
+local AUTO_DIVE_BALL_LOCK_TIME = 0.50      -- Stay on the ball for 0.5s before pushing past
+local AUTO_DIVE_PING_OVERSHOOT = 5.5       -- Studs past the ball after lock for ping compensation
 local AUTO_DIVE_FOLLOWTHROUGH_TIME = 0.22
 local AUTO_DIVE_FOLLOWTHROUGH_SPEED = 48
 local AUTO_DIVE_COOLDOWN = 0.30
@@ -1779,7 +1782,13 @@ local function PlayDiveAnimation(humanoid, root, targetPos)
 		return animator:LoadAnimation(animation)
 	end)
 	if ok and track then
-		track:Play(0.02, 1, 1.45)
+		for _, playing in ipairs(animator:GetPlayingAnimationTracks()) do
+			if playing ~= track then
+				pcall(function() playing:Stop(0) end)
+			end
+		end
+		track.Priority = Enum.AnimationPriority.Action4
+		track:Play(0.01, 1, 1.45)
 		return track
 	end
 	return nil
@@ -1834,6 +1843,7 @@ local function StopAutoDive()
 	AutoDiveHadBallInWorkspace = false
 	AutoDiveFollowThroughUntil = 0
 	AutoDiveHangUntil = 0
+	AutoDiveStartedAt = 0
 	AutoDiveDiveDir = Vector3.zero
 	if AutoDiveAnimationTrack then
 		pcall(function() AutoDiveAnimationTrack:Stop(0.06) end)
@@ -1853,6 +1863,7 @@ local function StartAutoDive()
 		AutoDiveHadBallInWorkspace = false
 		AutoDiveFollowThroughUntil = 0
 		AutoDiveHangUntil = 0
+		AutoDiveStartedAt = 0
 		AutoDiveAnimationTrack = nil
 	end)
 
@@ -1892,6 +1903,7 @@ local function StartAutoDive()
 					AutoDiveHadBallInWorkspace = false
 					AutoDiveFollowThroughUntil = 0
 					AutoDiveHangUntil = 0
+					AutoDiveStartedAt = 0
 					AutoDiveReadyAt = now + AUTO_DIVE_COOLDOWN
 					if AutoDiveAnimationTrack then
 						pcall(function() AutoDiveAnimationTrack:Stop(0.08) end)
@@ -1902,11 +1914,20 @@ local function StartAutoDive()
 			end
 
 			if now < AutoDiveActiveUntil then
+				local baseTarget = AutoDiveTarget
 				if livePart and livePart.Parent then
 					AutoDiveBallPart = livePart
-					AutoDiveTarget = GetPredictedIntercept(livePart, root)
+					baseTarget = GetPredictedIntercept(livePart, root)
 				end
-				if AutoDiveTarget then
+
+				if baseTarget then
+					local diveDir = ComputeLateralDiveDir(root, baseTarget)
+					local elapsed = now - AutoDiveStartedAt
+					if elapsed >= AUTO_DIVE_BALL_LOCK_TIME then
+						local pushAlpha = math.clamp((elapsed - AUTO_DIVE_BALL_LOCK_TIME) / 0.25, 0, 1)
+						baseTarget = baseTarget + diveDir * (AUTO_DIVE_PING_OVERSHOOT * pushAlpha)
+					end
+					AutoDiveTarget = baseTarget
 					ApplyDiveVelocity(root, AutoDiveTarget, not AutoDiveBurstApplied, now < AutoDiveHangUntil)
 					AutoDiveBurstApplied = true
 				end
@@ -1917,6 +1938,7 @@ local function StartAutoDive()
 				AutoDiveBurstApplied = false
 				AutoDiveHadBallInWorkspace = false
 				AutoDiveHangUntil = 0
+				AutoDiveStartedAt = 0
 				AutoDiveReadyAt = now + AUTO_DIVE_COOLDOWN
 				if AutoDiveAnimationTrack then
 					pcall(function() AutoDiveAnimationTrack:Stop(0.08) end)
@@ -1968,6 +1990,7 @@ local function StartAutoDive()
 			AutoDiveBurstApplied = false
 			AutoDiveHadBallInWorkspace = true
 			AutoDiveFollowThroughUntil = 0
+			AutoDiveStartedAt = now
 			AutoDiveHangUntil = now + extraHang
 			AutoDiveActiveUntil = now + AUTO_DIVE_MAX_TIME + extraHang
 
