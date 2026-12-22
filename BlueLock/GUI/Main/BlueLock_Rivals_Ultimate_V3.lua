@@ -1458,6 +1458,18 @@ local CoreGui = game:GetService("CoreGui")
 
 local player = Players.LocalPlayer
 
+-- Ankle-Breaker Wall tuning
+local AB_TOUCH_DISABLE = 1.2
+local AB_MAX_TOTAL_TIME = 11.2 -- Hard cap under 12s (including rebound back)
+local AB_MISS_HEIGHT = 10 -- Studs above enemy goal to hit the invisible wall
+local AB_JUKE_HEIGHT = 42 -- High bounce over enemy so they can't jump/grab
+local AB_JUKE_LAND_DIST = 26 -- Lands far away so they can't slide into it
+local AB_AVOID_RADIUS = 14
+local AB_AVOID_OFFSET = 28
+
+local ankleSelfBtn: TextButton? = nil
+local ankleOtherBtn: TextButton? = nil
+
 local MR_ANIMATION_ID = "rbxassetid://18668827116"
 local RD_ANIMATION_ID = "rbxassetid://91664238379501"
 local PS_ANIMATION_ID = "rbxassetid://18668827116"
@@ -1564,6 +1576,17 @@ local function setButtonsLocked(locked: boolean, activeName: string?)
 			button.Active = not locked
 			button.AutoButtonColor = not locked
 			button.Text = locked and activeName == "Strat" and "..." or (button == stratBtn and "Self" or "Other")
+		end
+	end
+			for _, button in ipairs({ ankleSelfBtn, ankleOtherBtn }) do
+		if button and button.Parent then
+			button.Active = not locked
+			button.AutoButtonColor = not locked
+			if locked and activeName == "AnkleWall" then
+				button.Text = "..."
+			else
+				button.Text = (button == ankleOtherBtn) and "Other" or "Self"
+			end
 		end
 	end
 	if goalMirageBtn and goalMirageBtn.Parent then
@@ -2618,8 +2641,8 @@ local function runGoalMirage()
 		local LOOP_TIMEOUT = 8.0
 		local FINAL_TRIGGER_DIST = 50.0
 		local WALL_HALF_WIDTH = 55 -- fallback width if no side wall is hit
-		local SIDE_SPEED = 115
-		local FORWARD_SPEED = 36
+		local SIDE_SPEED = 355
+		local FORWARD_SPEED = 50
 
 		local smoothedVel = Vector3.zero
 
@@ -2734,12 +2757,195 @@ local function runGoalMirage()
 	end
 	cleanup(activeBall)
 end
+
+-- 7) Ankle-Breaker Wall: flat turf route -> high/far juke over each enemy -> miss 10 studs above goal -> wall rebound to Self/Other
+local function runAnkleBreakerWall(targetMode: string?)
+	if isBusy then return end
+	if not hasBall() then
+		showCenterNotice("You Need The Ball For This To Work.")
+		return
+	end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local goalPos = getEnemyGoalPosition()
+	if not humanoid or not root or not goalPos then
+		showCenterNotice("Enemy Goal Not Found.")
+		return
+	end
+
+	if targetMode == "Other" and not pickRandomTeammateRoot(root.Position) then
+		showCenterNotice("No Teammate Available.")
+		return
+	end
+
+	isBusy = true
+	setButtonsLocked(true, "AnkleWall")
+
+	local ok, err = pcall(function()
+		playAnim(humanoid, RD_ANIMATION_ID)
+		task.wait(0.45)
+		fireShoot()
+
+		local ball: BasePart?
+		for _ = 1, 30 do
+			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
+			if ball then break end
+			task.wait(0.05)
+		end
+		if not ball then return end
+		activeBall = ball
+
+		setBallCanTouch(ball, false)
+		task.delay(AB_TOUCH_DISABLE, function()
+			if activeBall == ball then
+				setBallCanTouch(ball, true)
+			end
+		end)
+
+		local startedAt = os.clock()
+		local floorY = math.min(ball.Position.Y, goalPos.Y + 1.5)
+		local myTeam = player.Team
+		local smoothedVel = Vector3.zero
+
+		-- Gather living enemy roots sorted closest-to-farthest
+		local enemies: { BasePart } = {}
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other ~= player and other.Team ~= myTeam and other.Character then
+				local hum = other.Character:FindFirstChildOfClass("Humanoid")
+				local hrp = other.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if hum and hum.Health > 0 and hrp then
+					table.insert(enemies, hrp)
+				end
+			end
+		end
+
+		table.sort(enemies, function(a, b)
+			return (a.Position - ball.Position).Magnitude < (b.Position - ball.Position).Magnitude
+		end)
+
+		-- Juke repeat rules: 1 enemy = 3x, 2 = 2x, 3+ = 1x
+		local enemyCount = #enemies
+		local jukesPerEnemy = 1
+		if enemyCount == 1 then
+			jukesPerEnemy = 3
+		elseif enemyCount == 2 then
+			jukesPerEnemy = 2
+		end
+
+		local totalJukes = math.max(enemyCount * jukesPerEnemy, 1)
+		-- Less enemies = slower & clearer; more enemies = faster to stay under 10s
+		local jukeBudget = math.clamp(7.0 - (enemyCount * 0.15), 4.8, 7.0)
+		local segTimeScale = math.clamp(jukeBudget / totalJukes, 0.72, 2.2)
+
+		local function steerSegment(segStart: Vector3, segEnd: Vector3, ctrlOffset: Vector3, duration: number, easeOut: boolean?)
+			local elapsed = 0
+			local ctrl = segStart:Lerp(segEnd, 0.5) + ctrlOffset
+			while elapsed < duration and (os.clock() - startedAt) < AB_MAX_TOTAL_TIME do
+				local dt = RunService.Heartbeat:Wait()
+				elapsed += dt
+				ball = findBallPart() or ball
+				activeBall = ball
+
+				local rawU = math.clamp(elapsed / duration, 0, 1)
+				-- easeOut = starts fast then slows down as it approaches you
+				local u = easeOut and (1 - (1 - rawU) ^ 2.3) or rawU
+				local inv = 1 - u
+				local desiredPos = (inv * inv) * segStart + (2 * inv * u) * ctrl + (u * u) * segEnd
+
+				local desiredVel = (desiredPos - ball.Position) / math.max(dt, 1 / 60)
+				smoothedVel = smoothedVel:Lerp(desiredVel * 0.65, math.clamp(dt * 18, 0, 1))
+
+				local bv, bg = ensureMovers(ball)
+				bv.Velocity = smoothedVel
+				if smoothedVel.Magnitude > 2 then
+					bg.CFrame = bg.CFrame:Lerp(CFrame.lookAt(ball.Position, ball.Position + smoothedVel.Unit), math.clamp(dt * 14, 0, 1))
+				end
+			end
+		end
+
+		local jukeSide = 1
+		if enemyCount > 0 then
+			for pass = 1, jukesPerEnemy do
+				for _, enemyRoot in ipairs(enemies) do
+					if (os.clock() - startedAt) >= 7.6 then break end
+					if not enemyRoot or not enemyRoot.Parent then continue end
+
+					ball = findBallPart() or ball
+					activeBall = ball
+
+					local toEnemyFlat = Vector3.new(enemyRoot.Position.X - ball.Position.X, 0, enemyRoot.Position.Z - ball.Position.Z)
+					local dir = toEnemyFlat.Magnitude > 0.1 and toEnemyFlat.Unit or Vector3.new(0, 0, -1)
+					local right = Vector3.new(-dir.Z, 0, dir.X)
+
+					-- 1) Low flat turf approach, sidestepping anyone in the way
+					local approachPos = Vector3.new(
+						enemyRoot.Position.X - dir.X * 14,
+						floorY + 1.5,
+						enemyRoot.Position.Z - dir.Z * 14
+					)
+					local avoidOffset = getAvoidOffsetForSegment(ball.Position, approachPos, right)
+					if avoidOffset.Magnitude > AB_AVOID_OFFSET then
+						avoidOffset = avoidOffset.Unit * AB_AVOID_OFFSET
+					end
+					steerSegment(ball.Position, approachPos, avoidOffset, math.clamp(segTimeScale * 0.42, 0.28, 0.85), false)
+
+					-- 2) High & far juke bounce right over the enemy
+					ball = findBallPart() or ball
+					jukeSide = -jukeSide
+					local landPos = Vector3.new(
+						enemyRoot.Position.X + dir.X * AB_JUKE_LAND_DIST + right.X * (jukeSide * 10),
+						floorY + 1.5,
+						enemyRoot.Position.Z + dir.Z * AB_JUKE_LAND_DIST + right.Z * (jukeSide * 10)
+					)
+					local jukeCtrlOffset = right * (jukeSide * 12) + Vector3.new(0, AB_JUKE_HEIGHT + (pass * 4), 0)
+					steerSegment(ball.Position, landPos, jukeCtrlOffset, math.clamp(segTimeScale * 0.58, 0.42, 1.15), false)
+				end
+			end
+		end
+
+		-- Phase 3: Fast, strong curve shot aimed 10 studs ABOVE the goal (hits the invisible wall)
+		ball = findBallPart() or ball
+		activeBall = ball
+		local toGoal = Vector3.new(goalPos.X - ball.Position.X, 0, goalPos.Z - ball.Position.Z)
+		local goalDir = toGoal.Magnitude > 0.1 and toGoal.Unit or Vector3.new(0, 0, -1)
+		local goalRight = Vector3.new(-goalDir.Z, 0, goalDir.X)
+		local missTarget = Vector3.new(goalPos.X, goalPos.Y + AB_MISS_HEIGHT, goalPos.Z)
+		local missCtrl = goalRight * (jukeSide * 30) + Vector3.new(0, 12, 0)
+		steerSegment(ball.Position, missTarget, missCtrl, 0.65, false)
+
+		-- Phase 4: Rebound back to Self or random Other teammate (fast off wall, slows as it arrives)
+		ball = findBallPart() or ball
+		activeBall = ball
+		local returnRoot = (targetMode == "Other" and pickRandomTeammateRoot(ball.Position)) or root
+		local remainingTime = math.clamp(AB_MAX_TOTAL_TIME - (os.clock() - startedAt), 0.9, 2.6)
+		local returnTarget = returnRoot.Position + Vector3.new(0, 2, 0)
+		local returnCtrl = goalRight * (-jukeSide * 18) + Vector3.new(0, 16, 0)
+		steerSegment(ball.Position, returnTarget, returnCtrl, remainingTime, true)
+	end)
+
+	if not ok then
+		warn("[AnkleBreakerWall] Error:", err)
+	end
+	cleanup(activeBall)
+end
+
 -- Compact, individually-toggleable buttons for the Custom Skills tab.
 local abilityGui: ScreenGui? = nil
 local abilityHolder: Frame? = nil
 local abilityButtons = {}
 
 local abilitySpecs = {
+    {
+        key = "AnkleWall",
+        toggle = "SkillAnkleBreakerWall",
+        text = "Ankle-Breaker Wall",
+        name = "AnkleBreakerWallButton",
+        color = Color3.fromRGB(255, 95, 95),
+        fn = runAnkleBreakerWall,
+    },
+	
     {
         key = "Mirage",
         toggle = "SkillMirageReturn",
@@ -2824,23 +3030,70 @@ local function ensureAbilityGui()
     layout.Parent = abilityHolder
 
     for index, spec in ipairs(abilitySpecs) do
-        if spec.key == "Strat" then
+                if spec.key == "Strat" or spec.key == "AnkleWall" then
+            local isAnkle = (spec.key == "AnkleWall")
             local wrap = Instance.new("Frame")
-            wrap.Name = spec.name; wrap.LayoutOrder = index; wrap.Size = UDim2.new(1, -6, 0, 52)
-            wrap.BackgroundColor3 = Color3.fromRGB(25, 25, 35); wrap.Visible = false; wrap.Parent = abilityHolder
+            wrap.Name = spec.name
+            wrap.LayoutOrder = isAnkle and 0 or index
+            wrap.Size = UDim2.new(1, -6, 0, 56)
+            wrap.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+            wrap.Visible = false
+            wrap.Parent = abilityHolder
             Instance.new("UICorner", wrap).CornerRadius = UDim.new(0, 7)
-            local stroke = Instance.new("UIStroke", wrap); stroke.Color = spec.color; stroke.Thickness = 1.5
+
+            local stroke = Instance.new("UIStroke", wrap)
+            stroke.Color = spec.color
+            stroke.Thickness = 1.5
+
             local title = Instance.new("TextLabel", wrap)
-            title.Name = "AbilityName"; title.Size = UDim2.new(1, 0, 0, 22); title.BackgroundTransparency = 1
-            title.Text = "Stratosphere Drop"; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamSemibold; title.TextSize = 11
-            local divider = Instance.new("Frame", wrap); divider.Size = UDim2.new(0, 1, 0, 23); divider.Position = UDim2.new(0.5, 0, 0, 25); divider.BackgroundColor3 = Color3.fromRGB(90,90,105); divider.BorderSizePixel = 0
-            local selfBtn = Instance.new("TextButton", wrap); selfBtn.Name = "SelfButton"; selfBtn.Position = UDim2.new(0, 2, 0, 25); selfBtn.Size = UDim2.new(0.5, -3, 0, 24)
-            local otherBtn = Instance.new("TextButton", wrap); otherBtn.Name = "OtherButton"; otherBtn.Position = UDim2.new(0.5, 1, 0, 25); otherBtn.Size = UDim2.new(0.5, -3, 0, 24)
-            for _, b in ipairs({selfBtn, otherBtn}) do b.BackgroundTransparency = 1; b.TextColor3 = Color3.new(1,1,1); b.Font = Enum.Font.GothamBold; b.TextSize = 11; b.AutoButtonColor = true end
-            selfBtn.Text = "Self"; otherBtn.Text = "Other"
-            selfBtn.Activated:Connect(function() task.spawn(runStratosphereDrop, "Self") end)
-            otherBtn.Activated:Connect(function() task.spawn(runStratosphereDrop, "Other") end)
-            abilityButtons[spec.key] = wrap; stratBtn = selfBtn; stratOtherBtn = otherBtn
+            title.Name = "AbilityName"
+            title.Position = UDim2.new(0, 0, 0, 2)
+            title.Size = UDim2.new(1, 0, 0, 18)
+            title.BackgroundTransparency = 1
+            title.Active = false
+            title.Text = isAnkle and "Ankle-Breaker Wall" or "Stratosphere Drop"
+            title.TextColor3 = Color3.new(1, 1, 1)
+            title.Font = Enum.Font.GothamSemibold
+            title.TextSize = 11
+
+            local divider = Instance.new("Frame", wrap)
+            divider.Size = UDim2.new(0, 1, 0, 28)
+            divider.Position = UDim2.new(0.5, 0, 0, 24)
+            divider.BackgroundColor3 = Color3.fromRGB(90, 90, 105)
+            divider.BorderSizePixel = 0
+
+            local otherBtn = Instance.new("TextButton", wrap)
+            otherBtn.Name = "OtherButton"
+            otherBtn.Position = UDim2.new(0, 2, 0, 24)
+            otherBtn.Size = UDim2.new(0.5, -3, 0, 29)
+
+            local selfBtn = Instance.new("TextButton", wrap)
+            selfBtn.Name = "SelfButton"
+            selfBtn.Position = UDim2.new(0.5, 1, 0, 24)
+            selfBtn.Size = UDim2.new(0.5, -3, 0, 29)
+
+            for _, b in ipairs({ otherBtn, selfBtn }) do
+                b.BackgroundTransparency = 1
+                b.TextColor3 = Color3.new(1, 1, 1)
+                b.Font = Enum.Font.GothamBold
+                b.TextSize = 11
+                b.AutoButtonColor = true
+            end
+
+            otherBtn.Text = "Other"
+            selfBtn.Text = "Self"
+
+            otherBtn.Activated:Connect(function() task.spawn(spec.fn, "Other") end)
+            selfBtn.Activated:Connect(function() task.spawn(spec.fn, "Self") end)
+
+            abilityButtons[spec.key] = wrap
+            if isAnkle then
+                ankleOtherBtn = otherBtn
+                ankleSelfBtn = selfBtn
+            else
+                stratOtherBtn = otherBtn
+                stratBtn = selfBtn
+            end
         else
             local btn = Instance.new("TextButton")
             btn.Name = spec.name; btn.LayoutOrder = index; btn.Size = UDim2.new(1, -6, 0, 32)
@@ -2929,6 +3182,15 @@ SkillsGroup:AddToggle("SkillGoalMirage", {
         setAbilityButtonVisible("GoalMirage", value)
     end,
 })
+
+	SkillsGroup:AddToggle("SkillAnkleBreakerWall", {
+    Text = "Ankle-Breaker Wall Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("AnkleWall", value)
+    end,
+})
+
 
 Library:OnUnload(function()
     if abilityGui then
