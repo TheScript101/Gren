@@ -938,8 +938,27 @@ Ball:AddToggle("Metavision", {
 
 local AutoDribbleConnection
 local AutoDribbleCharacterConnection
+local AutoDribbleLastTrigger = 0
+local AutoDribbleActiveTrack = nil
 
 local AutoDribbleRange = 30
+local AUTO_Dribble_COOLDOWN = 0.65
+
+local function NormalizeAnimId(raw)
+    if type(raw) == "table" then
+        raw = raw[1] or raw.Default or raw.Main
+    end
+    if type(raw) == "number" then
+        return "rbxassetid://" .. tostring(raw)
+    end
+    if type(raw) == "string" and raw ~= "" then
+        if raw:match("^rbxassetid://") or raw:match("^http") then
+            return raw
+        end
+        return "rbxassetid://" .. raw
+    end
+    return nil
+end
 
 local function StartAutoDribble()
     if AutoDribbleConnection then
@@ -956,11 +975,15 @@ local function StartAutoDribble()
         local Character
         local Root
         local Humanoid
+        local Animator
 
         local function BindCharacter(character)
             Character = character
             Root = character:WaitForChild("HumanoidRootPart")
             Humanoid = character:WaitForChild("Humanoid")
+            Animator = Humanoid:FindFirstChildOfClass("Animator")
+                or Instance.new("Animator", Humanoid)
+            AutoDribbleActiveTrack = nil
         end
 
         if Player.Character then
@@ -975,14 +998,30 @@ local function StartAutoDribble()
             Player.CharacterAdded:Connect(BindCharacter)
 
         local function GetDribbleAnimation(style)
-            if not Animations.Dribbles[style] then
+            local dribbles = Animations and Animations.Dribbles
+            if not dribbles or not style then
+                return nil
+            end
+
+            local rawEntry = dribbles[style]
+                or dribbles[tostring(style)]
+                or dribbles.Default
+            local animId = NormalizeAnimId(rawEntry)
+            if not animId or not Animator then
                 return nil
             end
 
             local animation = Instance.new("Animation")
-            animation.AnimationId = Animations.Dribbles[style]
+            animation.AnimationId = animId
 
-            return Humanoid:LoadAnimation(animation)
+            local ok, track = pcall(function()
+                return Animator:LoadAnimation(animation)
+            end)
+            if ok and track then
+                track.Priority = Enum.AnimationPriority.Action4
+                return track
+            end
+            return nil
         end
 
         local function IsSliding(player)
@@ -1023,6 +1062,12 @@ local function StartAutoDribble()
                 return
             end
 
+            local now = os.clock()
+            if now - AutoDribbleLastTrigger < AUTO_Dribble_COOLDOWN then
+                return
+            end
+            AutoDribbleLastTrigger = now
+
             DribbleRemote:FireServer()
 
             local stats = Player:FindFirstChild("PlayerStats")
@@ -1032,10 +1077,11 @@ local function StartAutoDribble()
                 local animation = GetDribbleAnimation(style.Value)
 
                 if animation then
-                    animation:Play()
-                    animation:AdjustSpeed(
-                        math.clamp(1 + (10 - distance) / 10, 1, 2)
-                    )
+                    if AutoDribbleActiveTrack and AutoDribbleActiveTrack.IsPlaying then
+                        pcall(function() AutoDribbleActiveTrack:Stop(0.05) end)
+                    end
+                    AutoDribbleActiveTrack = animation
+                    animation:Play(0.05, 1, math.clamp(1 + (10 - distance) / 10, 1, 2))
                 end
             end
 
@@ -1090,6 +1136,11 @@ local function StopAutoDribble()
     if AutoDribbleCharacterConnection then
         AutoDribbleCharacterConnection:Disconnect()
         AutoDribbleCharacterConnection = nil
+    end
+
+    if AutoDribbleActiveTrack then
+        pcall(function() AutoDribbleActiveTrack:Stop(0.1) end)
+        AutoDribbleActiveTrack = nil
     end
 end
 
