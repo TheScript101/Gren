@@ -1,8 +1,7 @@
 
 --[[
     Blue Lock Rivals: Ultimate
-    Obsidian UI Library
-    Multi-Tab Edition
+    SemestaLib Edition | V4
 ]]
 
 --==================================================
@@ -18,74 +17,78 @@ local UserInputService = game:GetService("UserInputService")
 local Player = Players.LocalPlayer
 
 --==================================================
--- LOAD UI LIBRARY
+-- LOAD UI LIBRARY (SemestaLib)
 --==================================================
 
-local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
+local Semesta = loadstring(game:HttpGet("https://raw.githubusercontent.com/g4zwrr/SemestaLib/main/src/SemestaLib.lua"))()
 
-local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
-local ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
-local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
-
-local Options = Library.Options
-local Toggles = Library.Toggles
-
-Library.ForceCheckbox = false
-Library.ShowToggleFrameInKeybinds = true
-
-local Window = Library:CreateWindow({
-    Title = "Blue Lock Rivals: Ultimate",
-    Footer = "Ultimate Edition",
-    Icon = 95816097006870,
-    NotifySide = "Right",
-    ShowCustomCursor = true,
+local Win = Semesta:CreateWindow({
+	Title = "Blue Lock Rivals: Ultimate",
+	Size = Vector2.new(665, 355),
+	Layout = "Sidebar",
+	Theme = "Midnight",
+	SaveName = "BlueLockUltimate_V4",
+	GuiName = "BlueLockUltimate_V4",
+	ToggleKey = Enum.KeyCode.RightShift,
+	ToggleIcon = "menu",
+	Icon = "sparkles",
+	Borders = true,
+	StartOpen = true,
+	Settings = true,
+	LayoutTab = false,
+	Bubble = true,
+	Loading = { Subtitle = "Blue Lock Rivals: Ultimate | V4" },
 })
 
+-- Compatibility so existing feature code can still use Toggles.Name.Value
+local Toggles = {}
+local Options = {}
+
+local function ensureToggle(name, default)
+	if not Toggles[name] then
+		Toggles[name] = { Value = not not default }
+	end
+	return Toggles[name]
+end
+
 --==================================================
--- TABS
+-- TABS (Semesta)
 --==================================================
 
 local Tabs = {
-    Movement = Window:AddTab("Movement", "footprints"),
-    Ball = Window:AddTab("Ball", "goal"),
-    Hitbox = Window:AddTab("Hitbox", "scan"),
-    LocalPlayer = Window:AddTab("Local Player", "user"),
-    CustomSkills = Window:AddTab("Custom Skills", "zap"),
-    Settings = Window:AddTab("Settings", "settings"),
+	Movement = Win:AddTab("Movement", "footprints"),
+	Ball = Win:AddTab("Ball", "goal"),
+	Hitbox = Win:AddTab("Hitbox", "scan"),
+	LocalPlayer = Win:AddTab("Local Player", "user"),
+	CustomSkills = Win:AddTab("Custom Skills", "zap"),
 }
 
-local Movement = Tabs.Movement:AddGroupbox({
-    Side = "Left", Name = "Movement", IconName = "footprints",
-})
-local Ball = Tabs.Ball:AddGroupbox({
-    Side = "Left", Name = "Ball Assistance", IconName = "goal",
-})
-local Goalie = Tabs.Ball:AddGroupbox({
-    Side = "Right", Name = "Goalie", IconName = "shield",
-})
-local Hitbox = Tabs.Hitbox:AddGroupbox({
-    Side = "Left", Name = "Hitbox", IconName = "scan",
-})
-local LocalPlayerGroup = Tabs.LocalPlayer:AddGroupbox({
-    Side = "Left", Name = "Camera", IconName = "camera",
-})
-local SkillsGroup = Tabs.CustomSkills:AddGroupbox({
-    Side = "Left", Name = "Skill Buttons", IconName = "zap",
-})
-local Other = Tabs.Settings:AddGroupbox({
-    Side = "Left", Name = "Interface", IconName = "settings",
-})
+Tabs.Movement:AddSection("Movement")
+Tabs.Ball:AddSection("Ball Assistance")
+Tabs.Ball:AddSection("Goalie")
+Tabs.Hitbox:AddSection("Hitbox")
+Tabs.LocalPlayer:AddSection("Camera")
+Tabs.CustomSkills:AddSection("Skill Buttons")
+
+-- Aliases so the rest of the original code keeps working
+local Movement = Tabs.Movement
+local Ball = Tabs.Ball
+local Goalie = Tabs.Ball
+local Hitbox = Tabs.Hitbox
+local LocalPlayerGroup = Tabs.LocalPlayer
+local SkillsGroup = Tabs.CustomSkills
 
 --==================================================
 -- NOTIFICATIONS
 --==================================================
 
 local function Notify(title, message)
-    Library:Notify({
-        Title = title,
-        Description = message,
-        Time = 3,
-    })
+	Win:Notify({
+		Title = title,
+		Content = message,
+		Icon = "bell",
+		Duration = 3,
+	})
 end
 
 --==================================================
@@ -153,25 +156,26 @@ end
 
 local TPWalkRespawnConnection
 
-Movement:AddSlider("TPWalkSpeed", {
-    Text = "TP Walk Speed",
-    Default = 0.18,
-    Min = 0.10,
-    Max = 5,
-    Rounding = 2,
-    Suffix = " Speed",
-
-    Callback = function(value)
-        TPWalkSpeed = math.floor(value * 100 + 0.5) / 100
-    end,
+Movement:AddSlider({
+	Title = "TP Walk Speed",
+	Min = 0.10,
+	Max = 5,
+	Step = 0.01,
+	Flag = "TPWalkSpeed",
+	Default = 0.18,
+	Callback = function(value)
+		TPWalkSpeed = math.floor(value * 100 + 0.5) / 100
+	end,
 })
 
-Movement:AddToggle("TPWalk", {
-    Text = "TP Walk",
-    Default = false,
-
-    Callback = function(value)
-        if value then
+ensureToggle("TPWalk", false)
+Movement:AddToggle({
+	Title = "TP Walk",
+	Flag = "TPWalk",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("TPWalk").Value = value
+		if value then
             StartTPWalk()
             Notify("TP Walk", "Enabled")
         else
@@ -184,7 +188,7 @@ Movement:AddToggle("TPWalk", {
 
             Notify("TP Walk", "Disabled")
         end
-    end,
+	end,
 })
 
 --==================================================
@@ -227,19 +231,21 @@ local function DisableFlyingBall()
     Notify("Flying Ball", "Disabled")
 end
 
-Ball:AddToggle("FlyingBall", {
-    Text = "Flying Ball",
-    Default = false,
-
-    Callback = function(value)
-        FlyingBallEnabled = value
+ensureToggle("FlyingBall", false)
+Ball:AddToggle({
+	Title = "Flying Ball",
+	Flag = "FlyingBall",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("FlyingBall").Value = value
+		FlyingBallEnabled = value
 
         if value then
             EnableFlyingBall()
         else
             DisableFlyingBall()
         end
-    end,
+	end,
 })
 
 --==================================================
@@ -582,19 +588,21 @@ local function StartPrediction()
     end)
 end
 
-Ball:AddToggle("Trajectory", {
-    Text = "Ball Trajectory Predictor",
-    Default = false,
-
-    Callback = function(value)
-        if value then
+ensureToggle("Trajectory", false)
+Ball:AddToggle({
+	Title = "Ball Trajectory Predictor",
+	Flag = "Trajectory",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("Trajectory").Value = value
+		if value then
             StartPrediction()
             Notify("Trajectory", "Enabled")
         else
             ClearPrediction()
             Notify("Trajectory", "Disabled")
         end
-    end,
+	end,
 })
 
 --==================================================
@@ -906,21 +914,25 @@ local function StartMetavision()
 	end)
 end
 
-Ball:AddSlider("MetavisionDiameter", {
-	Text = "Metavision Width",
-	Default = 1.35,
+Ball:AddSlider({
+	Title = "Metavision Width",
 	Min = 0.4,
 	Max = 3.0,
-	Rounding = 2,
+	Step = 0.01,
+	Flag = "MetavisionDiameter",
+	Default = 1.35,
 	Callback = function(value)
 		META_DIAMETER = value
 	end,
 })
 
-Ball:AddToggle("Metavision", {
-	Text = "Metavision Cylinder",
+ensureToggle("Metavision", false)
+Ball:AddToggle({
+	Title = "Metavision Cylinder",
+	Flag = "Metavision",
 	Default = false,
 	Callback = function(value)
+		ensureToggle("Metavision").Value = value
 		if value then
 			StartMetavision()
 			Notify("Metavision", "Enabled")
@@ -1093,30 +1105,32 @@ local function StopAutoDribble()
     end
 end
 
-Ball:AddSlider("AutoDribbleRange", {
-    Text = "Auto Dribble Range",
-    Default = 30,
-    Min = 5,
-    Max = 60,
-    Rounding = 0,
-
-    Callback = function(value)
-        AutoDribbleRange = value
-    end,
+Ball:AddSlider({
+	Title = "Auto Dribble Range",
+	Min = 5,
+	Max = 60,
+	Step = 1,
+	Flag = "AutoDribbleRange",
+	Default = 30,
+	Callback = function(value)
+		AutoDribbleRange = value
+	end,
 })
 
-Ball:AddToggle("AutoDribble", {
-    Text = "Auto Dribble",
-    Default = false,
-
-    Callback = function(value)
-        if value then
+ensureToggle("AutoDribble", false)
+Ball:AddToggle({
+	Title = "Auto Dribble",
+	Flag = "AutoDribble",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("AutoDribble").Value = value
+		if value then
             StartAutoDribble()
         else
             StopAutoDribble()
             Notify("Auto Dribble", "Disabled")
         end
-    end,
+	end,
 })
 
 --==================================================
@@ -1204,17 +1218,19 @@ local function DisableAbilityCooldown()
     Notify("Ability Cooldown", "Restored original functions")
 end
 
-Ball:AddToggle("AbilityCooldown", {
-    Text = "Ability CD",
-    Default = false,
-
-    Callback = function(value)
-        if value then
+ensureToggle("AbilityCooldown", false)
+Ball:AddToggle({
+	Title = "Ability CD",
+	Flag = "AbilityCooldown",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("AbilityCooldown").Value = value
+		if value then
             EnableAbilityCooldown()
         else
             DisableAbilityCooldown()
         end
-    end,
+	end,
 })
 
 --==================================================
@@ -1378,13 +1394,13 @@ local function FixHitbox()
 	Notify("Fix Hitbox", "Rescanned the current football and refreshed its hitbox")
 end
 
-Hitbox:AddSlider("HitboxSize", {
-	Text = "Hitbox Size",
-	Default = 10,
+Hitbox:AddSlider({
+	Title = "Hitbox Size",
 	Min = 2.5,
 	Max = 20,
-	Rounding = 1,
-
+	Step = 0.1,
+	Flag = "HitboxSize",
+	Default = 10,
 	Callback = function(value)
 		HitboxSize = value
 
@@ -1394,11 +1410,13 @@ Hitbox:AddSlider("HitboxSize", {
 	end,
 })
 
-Hitbox:AddToggle("HitboxEnabled", {
-	Text = "Enable Hitbox",
+ensureToggle("HitboxEnabled", false)
+Hitbox:AddToggle({
+	Title = "Enable Hitbox",
+	Flag = "HitboxEnabled",
 	Default = false,
-
 	Callback = function(value)
+		ensureToggle("HitboxEnabled").Value = value
 		if value then
 			StartHitbox()
 		else
@@ -1408,12 +1426,10 @@ Hitbox:AddToggle("HitboxEnabled", {
 })
 
 Hitbox:AddButton({
-	Text = "Fix Hitbox",
-	Func = function()
+	Title = "Fix Hitbox",
+	Callback = function()
 		FixHitbox()
 	end,
-
-	Tooltip = "Rescans the football, reapplies its size and recreates the cyan outline.",
 })
 
 --==================================================
@@ -1570,28 +1586,37 @@ local function CreateFreecamButton()
     FreecamButtonGui = gui
 end
 
-LocalPlayerGroup:AddToggle("Freecam", {
-    Text = "Freecam", Default = false,
-    Callback = function(value)
-        if value then StartFreecam() else StopFreecam() end
-    end,
+ensureToggle("Freecam", false)
+LocalPlayerGroup:AddToggle({
+	Title = "Freecam",
+	Flag = "Freecam",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("Freecam").Value = value
+		if value then StartFreecam() else StopFreecam() end
+	end,
 })
 
-LocalPlayerGroup:AddToggle("FreecamButton", {
-    Text = "Freecam (Button)", Default = false,
-    Callback = function(value)
-        FreecamButtonEnabled = value
+ensureToggle("FreecamButton", false)
+LocalPlayerGroup:AddToggle({
+	Title = "Freecam (Button)",
+	Flag = "FreecamButton",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("FreecamButton").Value = value
+		FreecamButtonEnabled = value
         if value then CreateFreecamButton() else RemoveFreecamButton(); StopFreecam() end
-    end,
+	end,
 })
 
 LocalPlayerGroup:AddButton({
-    Text = "Fix Cam",
-    Func = function()
-        FixCamera()
-        if Toggles.Freecam then Toggles.Freecam:SetValue(false) end
-    end,
-    Tooltip = "Instantly restores the camera to your character.",
+	Title = "Fix Cam",
+	Callback = function()
+		FixCamera()
+		if Toggles.Freecam then
+			Toggles.Freecam.Value = false
+		end
+	end,
 })
 
 --==================================================
@@ -2139,47 +2164,54 @@ local function StartAutoDive()
 	Notify("Auto Dive", "Enabled")
 end
 
-Goalie:AddToggle("AutoDive", {
-	Text = "Auto Dive",
+ensureToggle("AutoDive", false)
+Goalie:AddToggle({
+	Title = "Auto Dive",
+	Flag = "AutoDive",
 	Default = false,
 	Callback = function(value)
+		ensureToggle("AutoDive").Value = value
 		if value then
 			StartAutoDive()
 		else
 			StopAutoDive()
 			if Toggles.AntiJuke and Toggles.AntiJuke.Value then
-				Toggles.AntiJuke:SetValue(false)
+				ensureToggle("AntiJuke").Value = false
 			end
 			if Toggles.AutoDiveNoCD and Toggles.AutoDiveNoCD.Value then
-				Toggles.AutoDiveNoCD:SetValue(false)
+				ensureToggle("AutoDiveNoCD").Value = false
 			end
 			Notify("Auto Dive", "Disabled")
 		end
 	end,
 })
 
-Goalie:AddToggle("AntiJuke", {
-	Text = "Anti Juke",
+ensureToggle("AntiJuke", false)
+Goalie:AddToggle({
+	Title = "Anti Juke",
+	Flag = "AntiJuke",
 	Default = false,
-	Tooltip = "Requires Auto Dive. Prevents diving on weak fake kicks when an enemy is close to the ball.",
 	Callback = function(value)
+		ensureToggle("AntiJuke").Value = value
 		if value and (not Toggles.AutoDive or not Toggles.AutoDive.Value) then
 			if Toggles.AutoDive then
-				Toggles.AutoDive:SetValue(true)
+				ensureToggle("AutoDive").Value = true
 			end
 		end
 		Notify("Anti Juke", value and "Enabled" or "Disabled")
 	end,
 })
 
-Goalie:AddToggle("AutoDiveNoCD", {
-	Text = "No CD",
+ensureToggle("AutoDiveNoCD", false)
+Goalie:AddToggle({
+	Title = "No CD",
+	Flag = "AutoDiveNoCD",
 	Default = false,
-	Tooltip = "Adds No CD To Auto Dive",
 	Callback = function(value)
+		ensureToggle("AutoDiveNoCD").Value = value
 		if value and (not Toggles.AutoDive or not Toggles.AutoDive.Value) then
 			if Toggles.AutoDive then
-				Toggles.AutoDive:SetValue(true)
+				ensureToggle("AutoDive").Value = true
 			end
 		end
 		Notify("Auto Dive No CD", value and "Adds No CD To Auto Dive" or "Using 2.5s CD")
@@ -3707,7 +3739,7 @@ end
 local NEW_ANIM_A = "rbxassetid://18668827116"
 local NEW_ANIM_B = "rbxassetid://91664238379501"
 
--- 8) Orbital Ring â€“ rises, rapidly orbits player ~3s, slams, bounces, curves to goal
+-- 8) Orbital Ring Ã¢â‚¬â€œ rises, rapidly orbits player ~3s, slams, bounces, curves to goal
 local function runOrbitalRing()
 	if isBusy then return end
 	if not hasBall() then
@@ -3848,7 +3880,7 @@ local function runOrbitalRing()
 	cleanup(activeBall)
 end
 
--- 9) Vortex Spiral â€“ tight spinning rise then expands into wide spiral toward goal
+-- 9) Vortex Spiral Ã¢â‚¬â€œ tight spinning rise then expands into wide spiral toward goal
 local function runVortexSpiral()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -3940,7 +3972,7 @@ local function runVortexSpiral()
 	cleanup(activeBall)
 end
 
--- 10) Lightning Zigzag â€“ aggressive high-speed left-right zigs while advancing
+-- 10) Lightning Zigzag Ã¢â‚¬â€œ aggressive high-speed left-right zigs while advancing
 local function runLightningZigzag()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4038,7 +4070,7 @@ local function runLightningZigzag()
 	cleanup(activeBall)
 end
 
--- 11) Boomerang Curve â€“ shoots past goal then curves sharply back in
+-- 11) Boomerang Curve Ã¢â‚¬â€œ shoots past goal then curves sharply back in
 local function runBoomerangCurve()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4129,7 +4161,7 @@ local function runBoomerangCurve()
 	cleanup(activeBall)
 end
 
--- 12) Slingshot Arc â€“ pulls back then launches in a big powerful arc
+-- 12) Slingshot Arc Ã¢â‚¬â€œ pulls back then launches in a big powerful arc
 local function runSlingshotArc()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4216,7 +4248,7 @@ local function runSlingshotArc()
 	cleanup(activeBall)
 end
 
--- 13) Tornado Drop â€“ spins upward into a tornado, holds, then drops near goal
+-- 13) Tornado Drop Ã¢â‚¬â€œ spins upward into a tornado, holds, then drops near goal
 local function runTornadoDrop()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4321,7 +4353,7 @@ local function runTornadoDrop()
 	cleanup(activeBall)
 end
 
--- 14) Phantom Weave â€“ low weaving path that snakes around players then rises to goal
+-- 14) Phantom Weave Ã¢â‚¬â€œ low weaving path that snakes around players then rises to goal
 local function runPhantomWeave()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4432,7 +4464,7 @@ local function runPhantomWeave()
 	cleanup(activeBall)
 end
 
--- 15) Comet Slam â€“ fast high-angle launch that finishes with a hard downward slam near goal
+-- 15) Comet Slam Ã¢â‚¬â€œ fast high-angle launch that finishes with a hard downward slam near goal
 local function runCometSlam()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4787,232 +4819,210 @@ end
 
 ensureAbilityGui()
 
-SkillsGroup:AddToggle("SkillMirageReturn", {
-    Text = "Mirage Return Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Mirage", value)
-    end,
+ensureToggle("SkillMirageReturn", false)
+SkillsGroup:AddToggle({
+	Title = "Mirage Return Button",
+	Flag = "SkillMirageReturn",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillMirageReturn").Value = value
+		setAbilityButtonVisible("Mirage", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillRicochetDrive", {
-    Text = "Ricochet Drive Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Ricochet", value)
-    end,
+ensureToggle("SkillRicochetDrive", false)
+SkillsGroup:AddToggle({
+	Title = "Ricochet Drive Button",
+	Flag = "SkillRicochetDrive",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillRicochetDrive").Value = value
+		setAbilityButtonVisible("Ricochet", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillPendulumSnap", {
-    Text = "Pendulum Snap Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Pendulum", value)
-    end,
+ensureToggle("SkillPendulumSnap", false)
+SkillsGroup:AddToggle({
+	Title = "Pendulum Snap Button",
+	Flag = "SkillPendulumSnap",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillPendulumSnap").Value = value
+		setAbilityButtonVisible("Pendulum", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillFakeOutSwitchback", {
-    Text = "Fake-Out Switch Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Switchback", value)
-    end,
+ensureToggle("SkillFakeOutSwitchback", false)
+SkillsGroup:AddToggle({
+	Title = "Fake-Out Switch Button",
+	Flag = "SkillFakeOutSwitchback",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillFakeOutSwitchback").Value = value
+		setAbilityButtonVisible("Switchback", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillStratosphereDrop", {
-    Text = "Strat Drop Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Strat", value)
-    end,
+ensureToggle("SkillStratosphereDrop", false)
+SkillsGroup:AddToggle({
+	Title = "Strat Drop Button",
+	Flag = "SkillStratosphereDrop",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillStratosphereDrop").Value = value
+		setAbilityButtonVisible("Strat", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillGoalMirage", {
-    Text = "Goal Mirage Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("GoalMirage", value)
-    end,
+ensureToggle("SkillGoalMirage", false)
+SkillsGroup:AddToggle({
+	Title = "Goal Mirage Button",
+	Flag = "SkillGoalMirage",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillGoalMirage").Value = value
+		setAbilityButtonVisible("GoalMirage", value)
+	end,
 })
 
-	SkillsGroup:AddToggle("SkillAnkleBreakerWall", {
-    Text = "Ankle-Breaker Wall Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("AnkleWall", value)
-    end,
+	ensureToggle("SkillAnkleBreakerWall", false)
+SkillsGroup:AddToggle({
+	Title = "Ankle-Breaker Wall Button",
+	Flag = "SkillAnkleBreakerWall",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillAnkleBreakerWall").Value = value
+		setAbilityButtonVisible("AnkleWall", value)
+	end,
 })
 
 -- New skill toggles
-SkillsGroup:AddToggle("SkillOrbitalRing", {
-    Text = "Orbital Ring Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Orbital", value)
-    end,
+ensureToggle("SkillOrbitalRing", false)
+SkillsGroup:AddToggle({
+	Title = "Orbital Ring Button",
+	Flag = "SkillOrbitalRing",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillOrbitalRing").Value = value
+		setAbilityButtonVisible("Orbital", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillVortexSpiral", {
-    Text = "Vortex Spiral Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Vortex", value)
-    end,
+ensureToggle("SkillVortexSpiral", false)
+SkillsGroup:AddToggle({
+	Title = "Vortex Spiral Button",
+	Flag = "SkillVortexSpiral",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillVortexSpiral").Value = value
+		setAbilityButtonVisible("Vortex", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillLightningZigzag", {
-    Text = "Lightning Zigzag Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Lightning", value)
-    end,
+ensureToggle("SkillLightningZigzag", false)
+SkillsGroup:AddToggle({
+	Title = "Lightning Zigzag Button",
+	Flag = "SkillLightningZigzag",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillLightningZigzag").Value = value
+		setAbilityButtonVisible("Lightning", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillBoomerangCurve", {
-    Text = "Boomerang Curve Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Boomerang", value)
-    end,
+ensureToggle("SkillBoomerangCurve", false)
+SkillsGroup:AddToggle({
+	Title = "Boomerang Curve Button",
+	Flag = "SkillBoomerangCurve",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillBoomerangCurve").Value = value
+		setAbilityButtonVisible("Boomerang", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillSlingshotArc", {
-    Text = "Slingshot Arc Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Slingshot", value)
-    end,
+ensureToggle("SkillSlingshotArc", false)
+SkillsGroup:AddToggle({
+	Title = "Slingshot Arc Button",
+	Flag = "SkillSlingshotArc",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillSlingshotArc").Value = value
+		setAbilityButtonVisible("Slingshot", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillTornadoDrop", {
-    Text = "Tornado Drop Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Tornado", value)
-    end,
+ensureToggle("SkillTornadoDrop", false)
+SkillsGroup:AddToggle({
+	Title = "Tornado Drop Button",
+	Flag = "SkillTornadoDrop",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillTornadoDrop").Value = value
+		setAbilityButtonVisible("Tornado", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillPhantomWeave", {
-    Text = "Phantom Weave Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Phantom", value)
-    end,
+ensureToggle("SkillPhantomWeave", false)
+SkillsGroup:AddToggle({
+	Title = "Phantom Weave Button",
+	Flag = "SkillPhantomWeave",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillPhantomWeave").Value = value
+		setAbilityButtonVisible("Phantom", value)
+	end,
 })
 
-SkillsGroup:AddToggle("SkillCometSlam", {
-    Text = "Comet Slam Button",
-    Default = false,
-    Callback = function(value)
-        setAbilityButtonVisible("Comet", value)
-    end,
+ensureToggle("SkillCometSlam", false)
+SkillsGroup:AddToggle({
+	Title = "Comet Slam Button",
+	Flag = "SkillCometSlam",
+	Default = false,
+	Callback = function(value)
+		ensureToggle("SkillCometSlam").Value = value
+		setAbilityButtonVisible("Comet", value)
+	end,
 })
 
 
-Library:OnUnload(function()
-    if abilityGui then
-        abilityGui:Destroy()
-        abilityGui = nil
-        abilityHolder = nil
-    end
-end)
+-- ability gui cleanup handled below
 
+end -- end Custom Skills do-block
+
+--==================================================
+-- CLEANUP HELPER
+--==================================================
+
+local function GlobalCleanup()
+	pcall(function()
+		StopTPWalk()
+		if TPWalkRespawnConnection then
+			TPWalkRespawnConnection:Disconnect()
+			TPWalkRespawnConnection = nil
+		end
+		DisableFlyingBall()
+		ClearPrediction()
+		StopAutoDribble()
+		StopHitbox()
+		StopAutoDive()
+		StopFreecam()
+		RemoveFreecamButton()
+		DisableAbilityCooldown()
+		StopMetavision()
+		if abilityGui then
+			abilityGui:Destroy()
+			abilityGui = nil
+			abilityHolder = nil
+		end
+	end)
 end
-
---==================================================
--- UI SETTINGS
---==================================================
-
-local MenuGroup = Other
-
-MenuGroup:AddLabel("Menu Keybind")
-    :AddKeyPicker("MenuKeybind", {
-        Default = "RightShift",
-        NoUI = true,
-        Text = "Toggle Menu",
-    })
-
-Library.ToggleKeybind = Options.MenuKeybind
-
-MenuGroup:AddToggle("ShowKeybindMenu", {
-    Text = "Show Keybind Menu",
-    Default = Library.KeybindFrame.Visible,
-
-    Callback = function(value)
-        Library.KeybindFrame.Visible = value
-    end,
-})
-
-MenuGroup:AddToggle("CustomCursor", {
-    Text = "Custom Cursor",
-    Default = Library.ShowCustomCursor,
-
-    Callback = function(value)
-        Library.ShowCustomCursor = value
-    end,
-})
-
-MenuGroup:AddDivider()
-
-MenuGroup:AddButton({
-    Text = "Unload Script",
-    Func = function()
-        Library:Unload()
-    end,
-
-    Tooltip = "Disables the UI and cleans up active features.",
-})
-
---==================================================
--- THEME MANAGER & SAVE MANAGER
---==================================================
-
-ThemeManager:SetLibrary(Library)
-SaveManager:SetLibrary(Library)
-
-SaveManager:IgnoreThemeSettings()
-SaveManager:SetIgnoreIndexes({
-    "MenuKeybind",
-})
-
-ThemeManager:SetFolder("BlueLockUltimate")
-SaveManager:SetFolder("BlueLockUltimate")
-
-SaveManager:BuildConfigSection(Tabs.Settings)
-ThemeManager:ApplyToTab(Tabs.Settings)
-
---==================================================
--- CLEANUP
---==================================================
-
-Library:OnUnload(function()
-
-    StopTPWalk()
-
-    if TPWalkRespawnConnection then
-        TPWalkRespawnConnection:Disconnect()
-        TPWalkRespawnConnection = nil
-    end
-
-    DisableFlyingBall()
-    ClearPrediction()
-    StopAutoDribble()
-    StopHitbox()
-    StopAutoDive()
-    StopFreecam()
-    RemoveFreecamButton()
-    DisableAbilityCooldown()
-	StopMetavision()
-
-end)
 
 --==================================================
 -- FINISHED
 --==================================================
 
 Notify(
-    "Blue Lock Rivals: Ultimate",
-    "Successfully loaded!"
+	"Blue Lock Rivals: Ultimate",
+	"Successfully loaded! (SemestaLib V4)"
 )
-
-SaveManager:LoadAutoloadConfig()
