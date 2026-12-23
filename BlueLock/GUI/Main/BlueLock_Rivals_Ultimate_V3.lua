@@ -60,6 +60,9 @@ local Movement = Tabs.Movement:AddGroupbox({
 local Ball = Tabs.Ball:AddGroupbox({
     Side = "Left", Name = "Ball Assistance", IconName = "goal",
 })
+local Goalie = Tabs.Ball:AddGroupbox({
+    Side = "Right", Name = "Goalie", IconName = "shield",
+})
 local Hitbox = Tabs.Hitbox:AddGroupbox({
     Side = "Left", Name = "Hitbox", IconName = "scan",
 })
@@ -1592,7 +1595,7 @@ LocalPlayerGroup:AddButton({
 })
 
 --==================================================
--- AUTO DIVE
+-- AUTO DIVE (GOALIE SECTION)
 --==================================================
 
 local AutoDiveConnection = nil
@@ -1627,12 +1630,18 @@ local AUTO_DIVE_BALL_LOCK_TIME = 0.50
 local AUTO_DIVE_PING_OVERSHOOT = 5.5
 local AUTO_DIVE_FOLLOWTHROUGH_TIME = 0.22
 local AUTO_DIVE_FOLLOWTHROUGH_SPEED = 48
-local AUTO_DIVE_COOLDOWN = 0.30
+local AUTO_DIVE_COOLDOWN = 2.50             -- Default 2.5s cooldown
+local AUTO_DIVE_NO_CD_COOLDOWN = 0.30       -- Original cooldown when No CD is on
 local AUTO_DIVE_MIN_APPROACH = 0.12
 local AUTO_DIVE_GOAL_CLEARANCE = 1.6
 local AUTO_DIVE_MIN_LATERAL_RATIO = 0.78
 local AUTO_DIVE_MAX_FORWARD_RATIO = 0.45
 local AUTO_DIVE_REQUIRE_GK_STATE = true
+
+-- Anti Juke tuning (ignores weak taps/fakes when an enemy is right on the ball)
+local ANTI_JUKE_MIN_SPEED = 36              -- Real shots usually exceed weak fake-kick taps
+local ANTI_JUKE_ENEMY_BALL_DIST = 11.5      -- If an enemy is within this range of a slow ball, treat as a juke
+local ANTI_JUKE_STRONG_OVERRIDE_SPEED = 55  -- Always treat as a real shot if speed >= this
 
 -- Post-rebound / rebound-away guard
 local AUTO_DIVE_REBOUND_GOAL_MARGIN = 6.0   -- Cancel latch if ball moves this much farther from goal
@@ -1647,6 +1656,44 @@ local AUTO_DIVE_FAST_MIN_SPEED = 62
 
 local DIVE_ANIM_RIGHT = "18694492159"
 local DIVE_ANIM_LEFT = "18694489186"
+
+local function GetActiveDiveCooldown()
+	if Toggles.AutoDiveNoCD and Toggles.AutoDiveNoCD.Value then
+		return AUTO_DIVE_NO_CD_COOLDOWN
+	end
+	return AUTO_DIVE_COOLDOWN
+end
+
+local function IsLikelyJuke(ballPart, speed)
+	if not (Toggles.AntiJuke and Toggles.AntiJuke.Value) then
+		return false
+	end
+
+	-- Very strong shots are real kicks even if shot point-blank
+	if speed >= ANTI_JUKE_STRONG_OVERRIDE_SPEED then
+		return false
+	end
+
+	-- Weak tap/pass? Ignore it
+	if speed < ANTI_JUKE_MIN_SPEED then
+		return true
+	end
+
+	-- Enemy standing right on top of a medium/slow ball = likely dribble/fake kick
+	for _, otherPlayer in ipairs(Players:GetPlayers()) do
+		if otherPlayer ~= Player and otherPlayer.Character then
+			local isEnemy = (not Player.Team or not otherPlayer.Team) or (Player.Team ~= otherPlayer.Team)
+			if isEnemy then
+				local enemyRoot = otherPlayer.Character:FindFirstChild("HumanoidRootPart")
+				if enemyRoot and (enemyRoot.Position - ballPart.Position).Magnitude <= ANTI_JUKE_ENEMY_BALL_DIST then
+					return true
+				end
+			end
+		end
+	end
+
+	return false
+end
 
 local function GetAutoDiveState()
 	local charFolder = Workspace:FindFirstChild(Player.Name)
@@ -1990,7 +2037,7 @@ local function StartAutoDive()
 					)
 					return
 				else
-					ResetAutoDiveState(now + AUTO_DIVE_COOLDOWN)
+					ResetAutoDiveState(now + GetActiveDiveCooldown())
 					return
 				end
 			end
@@ -2020,7 +2067,7 @@ local function StartAutoDive()
 					AutoDiveBurstApplied = true
 				end
 			else
-				ResetAutoDiveState(now + AUTO_DIVE_COOLDOWN)
+				ResetAutoDiveState(now + GetActiveDiveCooldown())
 			end
 			return
 		end
@@ -2037,6 +2084,9 @@ local function StartAutoDive()
 		local vel = ballPart.AssemblyLinearVelocity
 		local speed = vel.Magnitude
 		if speed < 10 then return end
+
+		-- Anti Juke filter: skip fake weak kicks when an enemy is right on the ball
+		if IsLikelyJuke(ballPart, speed) then return end
 
 		local isFastShot = speed >= AUTO_DIVE_FAST_BALL_SPEED
 		local activeMaxRange = isFastShot and AUTO_DIVE_FAST_MAX_RANGE or AUTO_DIVE_MAX_RANGE
@@ -2089,10 +2139,50 @@ local function StartAutoDive()
 	Notify("Auto Dive", "Enabled")
 end
 
-Ball:AddToggle("AutoDive", {
-	Text = "Auto Dive", Default = false,
+Goalie:AddToggle("AutoDive", {
+	Text = "Auto Dive",
+	Default = false,
 	Callback = function(value)
-		if value then StartAutoDive() else StopAutoDive(); Notify("Auto Dive", "Disabled") end
+		if value then
+			StartAutoDive()
+		else
+			StopAutoDive()
+			if Toggles.AntiJuke and Toggles.AntiJuke.Value then
+				Toggles.AntiJuke:SetValue(false)
+			end
+			if Toggles.AutoDiveNoCD and Toggles.AutoDiveNoCD.Value then
+				Toggles.AutoDiveNoCD:SetValue(false)
+			end
+			Notify("Auto Dive", "Disabled")
+		end
+	end,
+})
+
+Goalie:AddToggle("AntiJuke", {
+	Text = "Anti Juke",
+	Default = false,
+	Tooltip = "Requires Auto Dive. Prevents diving on weak fake kicks when an enemy is close to the ball.",
+	Callback = function(value)
+		if value and (not Toggles.AutoDive or not Toggles.AutoDive.Value) then
+			if Toggles.AutoDive then
+				Toggles.AutoDive:SetValue(true)
+			end
+		end
+		Notify("Anti Juke", value and "Enabled" or "Disabled")
+	end,
+})
+
+Goalie:AddToggle("AutoDiveNoCD", {
+	Text = "No CD",
+	Default = false,
+	Tooltip = "Adds No CD To Auto Dive",
+	Callback = function(value)
+		if value and (not Toggles.AutoDive or not Toggles.AutoDive.Value) then
+			if Toggles.AutoDive then
+				Toggles.AutoDive:SetValue(true)
+			end
+		end
+		Notify("Auto Dive No CD", value and "Adds No CD To Auto Dive" or "Using 2.5s CD")
 	end,
 })
 
