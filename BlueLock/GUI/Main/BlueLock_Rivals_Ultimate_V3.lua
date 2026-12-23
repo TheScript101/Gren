@@ -1124,7 +1124,7 @@ Ball:AddSlider({
 	Callback = function(value)
 		AutoDribbleRange = value
 	end,
-}))
+})
 
 makeToggleProxy("AutoDribble", false)
 Ball:AddToggle({
