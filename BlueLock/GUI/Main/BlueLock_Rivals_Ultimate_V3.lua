@@ -20,7 +20,7 @@ local Player = Players.LocalPlayer
 -- LOAD UI LIBRARY (SemestaLib)
 --==================================================
 
-local Semesta = loadstring(game:HttpGet("https://raw.githubusercontent.com/g4zwrr/SemestaLib/main/src/SemestaLib.lua"))()
+local Semesta = loadstring(game:HttpGet("https://raw.githubusercontent.com/TheScript101/Gren/refs/heads/main/BlueLock/GUI/Semesta.lua"))()
 
 local Win = Semesta:CreateWindow({
 	Title = "Blue Lock Rivals: Ultimate",
