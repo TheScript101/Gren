@@ -5001,9 +5001,9 @@ Library:OnUnload(function()
     StopAutoDive()
     StopFreecam()
     RemoveFreecamButton()
-    StopAutoSteal()
     DisableAbilityCooldown()
 	StopMetavision()
+	StopAutoSteal()
 
 end)
 
