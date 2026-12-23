@@ -1,7 +1,8 @@
 
 --[[
     Blue Lock Rivals: Ultimate
-    SemestaLib Edition | V4
+    Obsidian UI Library
+    Multi-Tab Edition
 ]]
 
 --==================================================
@@ -17,78 +18,74 @@ local UserInputService = game:GetService("UserInputService")
 local Player = Players.LocalPlayer
 
 --==================================================
--- LOAD UI LIBRARY (SemestaLib)
+-- LOAD UI LIBRARY
 --==================================================
 
-local Semesta = loadstring(game:HttpGet("https://raw.githubusercontent.com/g4zwrr/SemestaLib/main/src/SemestaLib.lua"))()
+local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
 
-local Win = Semesta:CreateWindow({
-	Title = "Blue Lock Rivals: Ultimate",
-	Size = Vector2.new(665, 355),
-	Layout = "Sidebar",
-	Theme = "Midnight",
-	SaveName = "BlueLockUltimate_V4",
-	GuiName = "BlueLockUltimate_V4",
-	ToggleKey = Enum.KeyCode.RightShift,
-	ToggleIcon = "menu",
-	Icon = "sparkles",
-	Borders = true,
-	StartOpen = true,
-	Settings = true,
-	LayoutTab = false,
-	Bubble = true,
-	Loading = { Subtitle = "Blue Lock Rivals: Ultimate | V4" },
+local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
+local ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
+local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
+
+local Options = Library.Options
+local Toggles = Library.Toggles
+
+Library.ForceCheckbox = false
+Library.ShowToggleFrameInKeybinds = true
+
+local Window = Library:CreateWindow({
+    Title = "Blue Lock Rivals: Ultimate",
+    Footer = "Ultimate Edition",
+    Icon = 95816097006870,
+    NotifySide = "Right",
+    ShowCustomCursor = true,
 })
 
--- Compatibility so existing feature code can still use Toggles.Name.Value
-local Toggles = {}
-local Options = {}
-
-local function ensureToggle(name, default)
-	if not Toggles[name] then
-		Toggles[name] = { Value = not not default }
-	end
-	return Toggles[name]
-end
-
 --==================================================
--- TABS (Semesta)
+-- TABS
 --==================================================
 
 local Tabs = {
-	Movement = Win:AddTab("Movement", "footprints"),
-	Ball = Win:AddTab("Ball", "goal"),
-	Hitbox = Win:AddTab("Hitbox", "scan"),
-	LocalPlayer = Win:AddTab("Local Player", "user"),
-	CustomSkills = Win:AddTab("Custom Skills", "zap"),
+    Movement = Window:AddTab("Movement", "footprints"),
+    Ball = Window:AddTab("Ball", "goal"),
+    Hitbox = Window:AddTab("Hitbox", "scan"),
+    LocalPlayer = Window:AddTab("Local Player", "user"),
+    CustomSkills = Window:AddTab("Custom Skills", "zap"),
+    Settings = Window:AddTab("Settings", "settings"),
 }
 
-Tabs.Movement:AddSection("Movement")
-Tabs.Ball:AddSection("Ball Assistance")
-Tabs.Ball:AddSection("Goalie")
-Tabs.Hitbox:AddSection("Hitbox")
-Tabs.LocalPlayer:AddSection("Camera")
-Tabs.CustomSkills:AddSection("Skill Buttons")
-
--- Aliases so the rest of the original code keeps working
-local Movement = Tabs.Movement
-local Ball = Tabs.Ball
-local Goalie = Tabs.Ball
-local Hitbox = Tabs.Hitbox
-local LocalPlayerGroup = Tabs.LocalPlayer
-local SkillsGroup = Tabs.CustomSkills
+local Movement = Tabs.Movement:AddGroupbox({
+    Side = "Left", Name = "Movement", IconName = "footprints",
+})
+local Ball = Tabs.Ball:AddGroupbox({
+    Side = "Left", Name = "Ball Assistance", IconName = "goal",
+})
+local Goalie = Tabs.Ball:AddGroupbox({
+    Side = "Right", Name = "Goalie", IconName = "shield",
+})
+local Hitbox = Tabs.Hitbox:AddGroupbox({
+    Side = "Left", Name = "Hitbox", IconName = "scan",
+})
+local LocalPlayerGroup = Tabs.LocalPlayer:AddGroupbox({
+    Side = "Left", Name = "Camera", IconName = "camera",
+})
+local SkillsGroup = Tabs.CustomSkills:AddGroupbox({
+    Side = "Left", Name = "Skill Buttons", IconName = "zap",
+})
+local Other = Tabs.Settings:AddGroupbox({
+    Side = "Left", Name = "Interface", IconName = "settings",
+})
 
 --==================================================
 -- NOTIFICATIONS
 --==================================================
 
 local function Notify(title, message)
-	Win:Notify({
-		Title = title,
-		Content = message,
-		Icon = "bell",
-		Duration = 3,
-	})
+    Library:Notify({
+        Title = title,
+        Description = message,
+        Time = 3,
+    })
 end
 
 --==================================================
@@ -156,26 +153,25 @@ end
 
 local TPWalkRespawnConnection
 
-Movement:AddSlider({
-	Title = "TP Walk Speed",
-	Min = 0.10,
-	Max = 5,
-	Step = 0.01,
-	Flag = "TPWalkSpeed",
-	Default = 0.18,
-	Callback = function(value)
-		TPWalkSpeed = math.floor(value * 100 + 0.5) / 100
-	end,
+Movement:AddSlider("TPWalkSpeed", {
+    Text = "TP Walk Speed",
+    Default = 0.18,
+    Min = 0.10,
+    Max = 5,
+    Rounding = 2,
+    Suffix = " Speed",
+
+    Callback = function(value)
+        TPWalkSpeed = math.floor(value * 100 + 0.5) / 100
+    end,
 })
 
-ensureToggle("TPWalk", false)
-Movement:AddToggle({
-	Title = "TP Walk",
-	Flag = "TPWalk",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("TPWalk").Value = value
-		if value then
+Movement:AddToggle("TPWalk", {
+    Text = "TP Walk",
+    Default = false,
+
+    Callback = function(value)
+        if value then
             StartTPWalk()
             Notify("TP Walk", "Enabled")
         else
@@ -188,7 +184,7 @@ Movement:AddToggle({
 
             Notify("TP Walk", "Disabled")
         end
-	end,
+    end,
 })
 
 --==================================================
@@ -231,21 +227,19 @@ local function DisableFlyingBall()
     Notify("Flying Ball", "Disabled")
 end
 
-ensureToggle("FlyingBall", false)
-Ball:AddToggle({
-	Title = "Flying Ball",
-	Flag = "FlyingBall",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("FlyingBall").Value = value
-		FlyingBallEnabled = value
+Ball:AddToggle("FlyingBall", {
+    Text = "Flying Ball",
+    Default = false,
+
+    Callback = function(value)
+        FlyingBallEnabled = value
 
         if value then
             EnableFlyingBall()
         else
             DisableFlyingBall()
         end
-	end,
+    end,
 })
 
 --==================================================
@@ -588,21 +582,19 @@ local function StartPrediction()
     end)
 end
 
-ensureToggle("Trajectory", false)
-Ball:AddToggle({
-	Title = "Ball Trajectory Predictor",
-	Flag = "Trajectory",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("Trajectory").Value = value
-		if value then
+Ball:AddToggle("Trajectory", {
+    Text = "Ball Trajectory Predictor",
+    Default = false,
+
+    Callback = function(value)
+        if value then
             StartPrediction()
             Notify("Trajectory", "Enabled")
         else
             ClearPrediction()
             Notify("Trajectory", "Disabled")
         end
-	end,
+    end,
 })
 
 --==================================================
@@ -914,25 +906,21 @@ local function StartMetavision()
 	end)
 end
 
-Ball:AddSlider({
-	Title = "Metavision Width",
+Ball:AddSlider("MetavisionDiameter", {
+	Text = "Metavision Width",
+	Default = 1.35,
 	Min = 0.4,
 	Max = 3.0,
-	Step = 0.01,
-	Flag = "MetavisionDiameter",
-	Default = 1.35,
+	Rounding = 2,
 	Callback = function(value)
 		META_DIAMETER = value
 	end,
 })
 
-ensureToggle("Metavision", false)
-Ball:AddToggle({
-	Title = "Metavision Cylinder",
-	Flag = "Metavision",
+Ball:AddToggle("Metavision", {
+	Text = "Metavision Cylinder",
 	Default = false,
 	Callback = function(value)
-		ensureToggle("Metavision").Value = value
 		if value then
 			StartMetavision()
 			Notify("Metavision", "Enabled")
@@ -1105,32 +1093,30 @@ local function StopAutoDribble()
     end
 end
 
-Ball:AddSlider({
-	Title = "Auto Dribble Range",
-	Min = 5,
-	Max = 60,
-	Step = 1,
-	Flag = "AutoDribbleRange",
-	Default = 30,
-	Callback = function(value)
-		AutoDribbleRange = value
-	end,
+Ball:AddSlider("AutoDribbleRange", {
+    Text = "Auto Dribble Range",
+    Default = 30,
+    Min = 5,
+    Max = 60,
+    Rounding = 0,
+
+    Callback = function(value)
+        AutoDribbleRange = value
+    end,
 })
 
-ensureToggle("AutoDribble", false)
-Ball:AddToggle({
-	Title = "Auto Dribble",
-	Flag = "AutoDribble",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("AutoDribble").Value = value
-		if value then
+Ball:AddToggle("AutoDribble", {
+    Text = "Auto Dribble",
+    Default = false,
+
+    Callback = function(value)
+        if value then
             StartAutoDribble()
         else
             StopAutoDribble()
             Notify("Auto Dribble", "Disabled")
         end
-	end,
+    end,
 })
 
 --==================================================
@@ -1218,19 +1204,17 @@ local function DisableAbilityCooldown()
     Notify("Ability Cooldown", "Restored original functions")
 end
 
-ensureToggle("AbilityCooldown", false)
-Ball:AddToggle({
-	Title = "Ability CD",
-	Flag = "AbilityCooldown",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("AbilityCooldown").Value = value
-		if value then
+Ball:AddToggle("AbilityCooldown", {
+    Text = "Ability CD",
+    Default = false,
+
+    Callback = function(value)
+        if value then
             EnableAbilityCooldown()
         else
             DisableAbilityCooldown()
         end
-	end,
+    end,
 })
 
 --==================================================
@@ -1394,13 +1378,13 @@ local function FixHitbox()
 	Notify("Fix Hitbox", "Rescanned the current football and refreshed its hitbox")
 end
 
-Hitbox:AddSlider({
-	Title = "Hitbox Size",
+Hitbox:AddSlider("HitboxSize", {
+	Text = "Hitbox Size",
+	Default = 10,
 	Min = 2.5,
 	Max = 20,
-	Step = 0.1,
-	Flag = "HitboxSize",
-	Default = 10,
+	Rounding = 1,
+
 	Callback = function(value)
 		HitboxSize = value
 
@@ -1410,13 +1394,11 @@ Hitbox:AddSlider({
 	end,
 })
 
-ensureToggle("HitboxEnabled", false)
-Hitbox:AddToggle({
-	Title = "Enable Hitbox",
-	Flag = "HitboxEnabled",
+Hitbox:AddToggle("HitboxEnabled", {
+	Text = "Enable Hitbox",
 	Default = false,
+
 	Callback = function(value)
-		ensureToggle("HitboxEnabled").Value = value
 		if value then
 			StartHitbox()
 		else
@@ -1426,10 +1408,12 @@ Hitbox:AddToggle({
 })
 
 Hitbox:AddButton({
-	Title = "Fix Hitbox",
-	Callback = function()
+	Text = "Fix Hitbox",
+	Func = function()
 		FixHitbox()
 	end,
+
+	Tooltip = "Rescans the football, reapplies its size and recreates the cyan outline.",
 })
 
 --==================================================
@@ -1586,46 +1570,38 @@ local function CreateFreecamButton()
     FreecamButtonGui = gui
 end
 
-ensureToggle("Freecam", false)
-LocalPlayerGroup:AddToggle({
-	Title = "Freecam",
-	Flag = "Freecam",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("Freecam").Value = value
-		if value then StartFreecam() else StopFreecam() end
-	end,
+LocalPlayerGroup:AddToggle("Freecam", {
+    Text = "Freecam", Default = false,
+    Callback = function(value)
+        if value then StartFreecam() else StopFreecam() end
+    end,
 })
 
-ensureToggle("FreecamButton", false)
-LocalPlayerGroup:AddToggle({
-	Title = "Freecam (Button)",
-	Flag = "FreecamButton",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("FreecamButton").Value = value
-		FreecamButtonEnabled = value
+LocalPlayerGroup:AddToggle("FreecamButton", {
+    Text = "Freecam (Button)", Default = false,
+    Callback = function(value)
+        FreecamButtonEnabled = value
         if value then CreateFreecamButton() else RemoveFreecamButton(); StopFreecam() end
-	end,
+    end,
 })
 
 LocalPlayerGroup:AddButton({
-	Title = "Fix Cam",
-	Callback = function()
-		FixCamera()
-		if Toggles.Freecam then
-			Toggles.Freecam.Value = false
-		end
-	end,
+    Text = "Fix Cam",
+    Func = function()
+        FixCamera()
+        if Toggles.Freecam then Toggles.Freecam:SetValue(false) end
+    end,
+    Tooltip = "Instantly restores the camera to your character.",
 })
 
 --==================================================
--- AUTO DIVE (GOALIE SECTION)
+-- AUTO DIVE + AUTO STEAL (GOALIE SECTION)
 --==================================================
 
 local AutoDiveConnection = nil
 local AutoDiveCharacterConnection = nil
 local AutoDiveBusy = false
+local AutoDiveMode = nil -- "Dive" | "Steal" | nil
 local AutoDiveReadyAt = 0
 local AutoDiveActiveUntil = 0
 local AutoDiveHangUntil = 0
@@ -1634,13 +1610,21 @@ local AutoDiveStartedAt = 0
 local AutoDiveDiveDir = Vector3.zero
 local AutoDiveTarget = nil
 local AutoDiveBallPart = nil
+local AutoDiveStealTargetPlayer = nil
+local AutoDiveStealStartPos = nil
+local AutoDiveStealSavedWalkSpeed = 16
+local AutoDiveStealOriginInPenalty = false
+local AutoDiveAimLockActive = false
+local AutoDiveAimLockTargetPos = nil
 local AutoDiveAnimationTrack = nil
+local AutoDiveRunTrack = nil
 local AutoDiveBurstApplied = false
 local AutoDiveHadBallInWorkspace = false
 local AutoDiveCurrentBurstSpeed = 125
 local AutoDiveCurrentMinSpeed = 45
 local AutoDiveInitialGoalDist = math.huge
 local AutoDiveInitialGoalCenter = nil
+local AutoDiveWasStealTargetHoldingBall = false
 
 -- Tuning (Normal)
 local AUTO_DIVE_MAX_RANGE = 55
@@ -1655,22 +1639,29 @@ local AUTO_DIVE_BALL_LOCK_TIME = 0.50
 local AUTO_DIVE_PING_OVERSHOOT = 5.5
 local AUTO_DIVE_FOLLOWTHROUGH_TIME = 0.22
 local AUTO_DIVE_FOLLOWTHROUGH_SPEED = 48
-local AUTO_DIVE_COOLDOWN = 2.50             -- Default 2.5s cooldown
-local AUTO_DIVE_NO_CD_COOLDOWN = 0.30       -- Original cooldown when No CD is on
+local AUTO_DIVE_COOLDOWN = 2.50             -- Default 2.5s cooldown (shared with Auto Steal)
+local AUTO_DIVE_NO_CD_COOLDOWN = 0.30       -- Cooldown when No CD is on
 local AUTO_DIVE_MIN_APPROACH = 0.12
 local AUTO_DIVE_GOAL_CLEARANCE = 1.6
 local AUTO_DIVE_MIN_LATERAL_RATIO = 0.78
 local AUTO_DIVE_MAX_FORWARD_RATIO = 0.45
 local AUTO_DIVE_REQUIRE_GK_STATE = true
 
+-- Auto Steal tuning
+local AUTO_STEAL_NEAR_RANGE = 34
+local AUTO_STEAL_TURN_DURATION = 0.14
+local AUTO_STEAL_MAX_DURATION = 0.40
+local AUTO_STEAL_MAX_DIVE_DIST = 18       -- Short real-box dive (~35% out of box)
+local AUTO_STEAL_FRONT_DOT_MIN = 0.35
+
 -- Anti Juke tuning (ignores weak taps/fakes when an enemy is right on the ball)
-local ANTI_JUKE_MIN_SPEED = 36              -- Real shots usually exceed weak fake-kick taps
-local ANTI_JUKE_ENEMY_BALL_DIST = 11.5      -- If an enemy is within this range of a slow ball, treat as a juke
-local ANTI_JUKE_STRONG_OVERRIDE_SPEED = 55  -- Always treat as a real shot if speed >= this
+local ANTI_JUKE_MIN_SPEED = 36
+local ANTI_JUKE_ENEMY_BALL_DIST = 11.5
+local ANTI_JUKE_STRONG_OVERRIDE_SPEED = 55
 
 -- Post-rebound / rebound-away guard
-local AUTO_DIVE_REBOUND_GOAL_MARGIN = 6.0   -- Cancel latch if ball moves this much farther from goal
-local AUTO_DIVE_REBOUND_AWAY_DOT = -0.20    -- Cancel if ball velocity points away from nearest goal
+local AUTO_DIVE_REBOUND_GOAL_MARGIN = 6.0
+local AUTO_DIVE_REBOUND_AWAY_DOT = -0.20
 
 -- Tuning (Fast / Strong incoming shots)
 local AUTO_DIVE_FAST_BALL_SPEED = 65
@@ -1681,12 +1672,26 @@ local AUTO_DIVE_FAST_MIN_SPEED = 62
 
 local DIVE_ANIM_RIGHT = "18694492159"
 local DIVE_ANIM_LEFT = "18694489186"
+local DIVE_ANIM_FRONT = "18694494525"
+local FALLBACK_RUN_ANIM_ID = "913376220"
+
+local function IsNoCDEnabled()
+	return Toggles.AutoDiveNoCD and Toggles.AutoDiveNoCD.Value == true
+end
 
 local function GetActiveDiveCooldown()
-	if Toggles.AutoDiveNoCD and Toggles.AutoDiveNoCD.Value then
+	if IsNoCDEnabled() then
 		return AUTO_DIVE_NO_CD_COOLDOWN
 	end
 	return AUTO_DIVE_COOLDOWN
+end
+
+local function SetSharedCooldown(now)
+	if IsNoCDEnabled() then
+		AutoDiveReadyAt = 0
+	else
+		AutoDiveReadyAt = now + AUTO_DIVE_COOLDOWN
+	end
 end
 
 local function IsLikelyJuke(ballPart, speed)
@@ -1694,17 +1699,14 @@ local function IsLikelyJuke(ballPart, speed)
 		return false
 	end
 
-	-- Very strong shots are real kicks even if shot point-blank
 	if speed >= ANTI_JUKE_STRONG_OVERRIDE_SPEED then
 		return false
 	end
 
-	-- Weak tap/pass? Ignore it
 	if speed < ANTI_JUKE_MIN_SPEED then
 		return true
 	end
 
-	-- Enemy standing right on top of a medium/slow ball = likely dribble/fake kick
 	for _, otherPlayer in ipairs(Players:GetPlayers()) do
 		if otherPlayer ~= Player and otherPlayer.Character then
 			local isEnemy = (not Player.Team or not otherPlayer.Team) or (Player.Team ~= otherPlayer.Team)
@@ -1812,12 +1814,10 @@ local function IsReboundingAwayFromGoal(ballPart, goalBoxes, initialGoalPos, ini
 		return false
 	end
 
-	-- If the ball bounced off the post and is now farther from the goal than when we started
 	if initialGoalDist < math.huge and nearestDist > initialGoalDist + AUTO_DIVE_REBOUND_GOAL_MARGIN then
 		return true
 	end
 
-	-- Check velocity away from the locked goal (or nearest goal)
 	local refGoal = initialGoalPos or nearestPos
 	local toGoal = refGoal - ballPart.Position
 	if toGoal.Magnitude > 0.01 then
@@ -1931,54 +1931,146 @@ local function ComputeLateralDiveDir(root, targetPos)
 	return root.CFrame:VectorToWorldSpace(biasedLocal).Unit
 end
 
-local function PlayDiveAnimation(humanoid, root, targetPos)
-	local localTarget = root.CFrame:PointToObjectSpace(targetPos)
-	local animationId = localTarget.X >= 0 and DIVE_ANIM_RIGHT or DIVE_ANIM_LEFT
-
+local function EnsureAnimator(humanoid)
 	local animator = humanoid:FindFirstChildOfClass("Animator")
 	if not animator then
 		animator = Instance.new("Animator")
 		animator.Parent = humanoid
 	end
+	return animator
+end
 
+local function PlayAnimationById(humanoid, animId, speed, priority)
+	local animator = EnsureAnimator(humanoid)
 	local animation = Instance.new("Animation")
-	animation.AnimationId = "rbxassetid://" .. animationId
+	animation.AnimationId = "rbxassetid://" .. tostring(animId):gsub("^rbxassetid://", "")
 	local ok, track = pcall(function()
 		return animator:LoadAnimation(animation)
 	end)
 	if ok and track then
-		for _, playing in ipairs(animator:GetPlayingAnimationTracks()) do
-			if playing ~= track then
-				pcall(function() playing:Stop(0) end)
-			end
-		end
-		track.Priority = Enum.AnimationPriority.Action4
-		track:Play(0.01, 1, 1.45)
+		track.Priority = priority or Enum.AnimationPriority.Action4
+		track:Play(0.01, 1, speed or 1)
 		return track
 	end
 	return nil
 end
 
-local function FireDiveRemote()
+local function PlayDiveAnimation(humanoid, root, targetPos, forceFront)
+	local animationId = DIVE_ANIM_FRONT
+	if not forceFront then
+		local localTarget = root.CFrame:PointToObjectSpace(targetPos)
+		animationId = localTarget.X >= 0 and DIVE_ANIM_RIGHT or DIVE_ANIM_LEFT
+	end
+
+	local animator = EnsureAnimator(humanoid)
+	for _, playing in ipairs(animator:GetPlayingAnimationTracks()) do
+		pcall(function() playing:Stop(0) end)
+	end
+
+	return PlayAnimationById(humanoid, animationId, forceFront and 1.25 or 1.45, Enum.AnimationPriority.Action4)
+end
+
+local function PlayGameRunAnimation(character, humanoid)
+	local runAnimId = FALLBACK_RUN_ANIM_ID
+	local animateScript = character and character:FindFirstChild("Animate")
+	local runFolder = animateScript and animateScript:FindFirstChild("run")
+	local runAnim = runFolder and runFolder:FindFirstChildOfClass("Animation")
+	if runAnim and runAnim.AnimationId ~= "" then
+		runAnimId = runAnim.AnimationId
+	end
+	return PlayAnimationById(humanoid, runAnimId, 1.15, Enum.AnimationPriority.Movement)
+end
+
+local function FireDiveThenSlideRemotes()
 	pcall(function()
 		local services = ReplicatedStorage:FindFirstChild("Packages")
 		services = services and services:FindFirstChild("Knit")
 		services = services and services:FindFirstChild("Services")
 		local ballService = services and services:FindFirstChild("BallService")
 		local re = ballService and ballService:FindFirstChild("RE")
-		local dive = re and re:FindFirstChild("Dive")
+		if not re then return end
+
+		local dive = re:FindFirstChild("Dive")
 		if dive and dive:IsA("RemoteEvent") then
 			dive:FireServer()
+		end
+
+		local slide = re:FindFirstChild("Slide")
+		if slide and slide:IsA("RemoteEvent") then
+			slide:FireServer()
 		end
 	end)
 end
 
-local function ApplyDiveVelocity(root, targetPos, isFirstFrame, inAirHang)
+local function FacePositionSmooth(root, targetPos, dt, turnRate)
+	local flatDelta = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
+	if flatDelta.Magnitude < 0.05 then return end
+	local desiredCF = CFrame.lookAt(root.Position, root.Position + flatDelta.Unit)
+	local alpha = math.clamp(dt * (turnRate or 14), 0, 1)
+	root.CFrame = root.CFrame:Lerp(desiredCF, alpha)
+end
+
+local function IsEnemyTeam(otherPlayer)
+	local myTeam = Player.Team
+	local theirTeam = otherPlayer.Team
+	if not myTeam or not theirTeam then return false end
+	if (myTeam.Name == "Home" or myTeam.Name == "Away") and (theirTeam.Name == "Home" or theirTeam.Name == "Away") then
+		return myTeam ~= theirTeam
+	end
+	return myTeam ~= theirTeam
+end
+
+local function IsPlayerInPenalty(targetPlayer)
+	local charFolder = Workspace:FindFirstChild(targetPlayer.Name)
+	local values = charFolder and charFolder:FindFirstChild("Values")
+	local inPenalty = values and values:FindFirstChild("IsInPenalty")
+	return inPenalty ~= nil and inPenalty.Value == true
+end
+
+local function PlayerHasFootball(targetPlayer)
+	local char = targetPlayer.Character
+	if not char then return false end
+	if char:FindFirstChild("Football", true) then
+		return true
+	end
+	local charFolder = Workspace:FindFirstChild(targetPlayer.Name)
+	local values = charFolder and charFolder:FindFirstChild("Values")
+	local hasBall = values and values:FindFirstChild("HasBall")
+	return hasBall ~= nil and hasBall.Value == true
+end
+
+local function FindStealTarget(root)
+	local bestPlayer = nil
+	local bestRoot = nil
+	local bestDist = AUTO_STEAL_NEAR_RANGE
+
+	for _, otherPlayer in ipairs(Players:GetPlayers()) do
+		if otherPlayer ~= Player and IsEnemyTeam(otherPlayer) and PlayerHasFootball(otherPlayer) then
+			if IsPlayerInPenalty(otherPlayer) then
+				local char = otherPlayer.Character
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if hrp and hum and hum.Health > 0 then
+					local dist = (hrp.Position - root.Position).Magnitude
+					if dist <= bestDist then
+						bestDist = dist
+						bestPlayer = otherPlayer
+						bestRoot = hrp
+					end
+				end
+			end
+		end
+	end
+
+	return bestPlayer, bestRoot, bestDist
+end
+
+local function ApplyDiveVelocity(root, targetPos, isFirstFrame, inAirHang, overrideDir)
 	local delta = targetPos - root.Position
 	local flat = Vector3.new(delta.X, 0, delta.Z)
 	local dist = flat.Magnitude
 
-	local dir = ComputeLateralDiveDir(root, targetPos)
+	local dir = overrideDir or ComputeLateralDiveDir(root, targetPos)
 	AutoDiveDiveDir = dir
 
 	local speed = isFirstFrame
@@ -2000,8 +2092,14 @@ end
 
 local function ResetAutoDiveState(cooldownUntil)
 	AutoDiveBusy = false
+	AutoDiveMode = nil
 	AutoDiveTarget = nil
 	AutoDiveBallPart = nil
+	AutoDiveStealTargetPlayer = nil
+	AutoDiveStealStartPos = nil
+	AutoDiveStealOriginInPenalty = false
+	AutoDiveAimLockActive = false
+	AutoDiveAimLockTargetPos = nil
 	AutoDiveBurstApplied = false
 	AutoDiveHadBallInWorkspace = false
 	AutoDiveFollowThroughUntil = 0
@@ -2017,6 +2115,10 @@ local function ResetAutoDiveState(cooldownUntil)
 		pcall(function() AutoDiveAnimationTrack:Stop(0.06) end)
 		AutoDiveAnimationTrack = nil
 	end
+	if AutoDiveRunTrack then
+		pcall(function() AutoDiveRunTrack:Stop(0.06) end)
+		AutoDiveRunTrack = nil
+	end
 end
 
 local function StopAutoDive()
@@ -2028,13 +2130,17 @@ end
 local function StartAutoDive()
 	StopAutoDive()
 	AutoDiveReadyAt = 0
+	AutoDiveWasStealTargetHoldingBall = false
 
 	AutoDiveCharacterConnection = Player.CharacterAdded:Connect(function()
 		ResetAutoDiveState(nil)
+		AutoDiveWasStealTargetHoldingBall = false
 	end)
 
-	AutoDiveConnection = RunService.Heartbeat:Connect(function()
-		if not Toggles.AutoDive or not Toggles.AutoDive.Value then return end
+	AutoDiveConnection = RunService.Heartbeat:Connect(function(dt)
+		local diveEnabled = Toggles.AutoDive and Toggles.AutoDive.Value
+		local stealEnabled = Toggles.AutoSteal and Toggles.AutoSteal.Value
+		if not diveEnabled and not stealEnabled then return end
 
 		local character = Player.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -2044,7 +2150,56 @@ local function StartAutoDive()
 		local hasBall, isGoalie, inPenalty, inSmallBox = GetAutoDiveState()
 		local now = os.clock()
 
+		-- Keep aim-lock oriented while active
+		if AutoDiveAimLockActive and AutoDiveAimLockTargetPos then
+			FacePositionSmooth(root, AutoDiveAimLockTargetPos, dt, 22)
+		end
+
 		if AutoDiveBusy then
+			if AutoDiveMode == "Steal" then
+				local elapsed = now - AutoDiveStartedAt
+				local targetChar = AutoDiveStealTargetPlayer and AutoDiveStealTargetPlayer.Character
+				local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
+
+				-- Hard stop after 0.4s max or once we get the ball
+				if hasBall or elapsed >= AUTO_STEAL_MAX_DURATION or not targetRoot then
+					if hasBall then
+						AutoDiveWasStealTargetHoldingBall = true
+					end
+					SetSharedCooldown(now)
+					ResetAutoDiveState(nil)
+					return
+				end
+
+				-- Enforce short real-box dive cap (~35% out of box)
+				local distFromStart = (root.Position - AutoDiveStealStartPos).Magnitude
+				if distFromStart >= AUTO_STEAL_MAX_DIVE_DIST then
+					SetSharedCooldown(now)
+					ResetAutoDiveState(nil)
+					return
+				end
+
+				AutoDiveAimLockTargetPos = targetRoot.Position
+				local toTarget = targetRoot.Position - root.Position
+				local flatToTarget = Vector3.new(toTarget.X, 0, toTarget.Z)
+				local dir = flatToTarget.Magnitude > 0.05 and flatToTarget.Unit or AutoDiveDiveDir
+				AutoDiveDiveDir = dir
+
+				-- Smoothly turn first, then run/dive at recorded WalkSpeed
+				if elapsed < AUTO_STEAL_TURN_DURATION then
+					FacePositionSmooth(root, targetRoot.Position, dt, 16)
+					root.AssemblyLinearVelocity = Vector3.new(0, root.AssemblyLinearVelocity.Y, 0)
+				else
+					FacePositionSmooth(root, targetRoot.Position, dt, 24)
+					local runSpeed = math.max(AutoDiveStealSavedWalkSpeed, 16)
+					local diveBoost = math.clamp(runSpeed * 1.35, 22, 48)
+					local hopY = (elapsed - AUTO_STEAL_TURN_DURATION < 0.08) and math.max(root.AssemblyLinearVelocity.Y, 12) or root.AssemblyLinearVelocity.Y
+					root.AssemblyLinearVelocity = Vector3.new(dir.X * diveBoost, hopY, dir.Z * diveBoost)
+				end
+				return
+			end
+
+			-- Auto Dive active branch
 			local _, livePart, stillInWorkspace = GetAutoDiveFootball()
 
 			if AutoDiveHadBallInWorkspace and not stillInWorkspace and AutoDiveFollowThroughUntil == 0 then
@@ -2062,7 +2217,8 @@ local function StartAutoDive()
 					)
 					return
 				else
-					ResetAutoDiveState(now + GetActiveDiveCooldown())
+					SetSharedCooldown(now)
+					ResetAutoDiveState(nil)
 					return
 				end
 			end
@@ -2075,30 +2231,65 @@ local function StartAutoDive()
 				if canTrackBall then
 					AutoDiveBallPart = livePart
 					AutoDiveTarget = GetPredictedIntercept(livePart, root, goalBoxes)
+					if AutoDiveAimLockActive then
+						AutoDiveAimLockTargetPos = livePart.Position
+					end
 				else
-					-- Stop latching onto post rebounds moving back out from the goal
 					AutoDiveBallPart = nil
 				end
 
 				if AutoDiveTarget then
-					local diveDir = ComputeLateralDiveDir(root, AutoDiveTarget)
+					local diveDir = AutoDiveAimLockActive and AutoDiveDiveDir or ComputeLateralDiveDir(root, AutoDiveTarget)
 					local elapsed = now - AutoDiveStartedAt
 					local finalTarget = AutoDiveTarget
 					if canTrackBall and elapsed >= AUTO_DIVE_BALL_LOCK_TIME then
 						local pushAlpha = math.clamp((elapsed - AUTO_DIVE_BALL_LOCK_TIME) / 0.25, 0, 1)
 						finalTarget = finalTarget + diveDir * (AUTO_DIVE_PING_OVERSHOOT * pushAlpha)
 					end
-					ApplyDiveVelocity(root, finalTarget, not AutoDiveBurstApplied, now < AutoDiveHangUntil)
+					ApplyDiveVelocity(root, finalTarget, not AutoDiveBurstApplied, now < AutoDiveHangUntil, AutoDiveAimLockActive and diveDir or nil)
 					AutoDiveBurstApplied = true
 				end
 			else
-				ResetAutoDiveState(now + GetActiveDiveCooldown())
+				SetSharedCooldown(now)
+				ResetAutoDiveState(nil)
 			end
 			return
 		end
 
-		if hasBall or not (isGoalie and inPenalty and inSmallBox) then return end
-		if now < AutoDiveReadyAt then return end
+		if hasBall then return end
+		if not IsNoCDEnabled() and now < AutoDiveReadyAt then return end
+
+		-- 1) AUTO STEAL check (enemy in penalty box with Football)
+		if stealEnabled then
+			local targetPlayer, targetRoot = FindStealTarget(root)
+			if targetPlayer and targetRoot then
+				if not AutoDiveWasStealTargetHoldingBall then
+					AutoDiveMode = "Steal"
+					AutoDiveBusy = true
+					AutoDiveStartedAt = now
+					AutoDiveStealTargetPlayer = targetPlayer
+					AutoDiveStealStartPos = root.Position
+					AutoDiveStealSavedWalkSpeed = humanoid.WalkSpeed
+					AutoDiveStealOriginInPenalty = inPenalty
+					AutoDiveAimLockActive = true
+					AutoDiveAimLockTargetPos = targetRoot.Position
+
+					local flat = Vector3.new(targetRoot.Position.X - root.Position.X, 0, targetRoot.Position.Z - root.Position.Z)
+					AutoDiveDiveDir = flat.Magnitude > 0.05 and flat.Unit or root.CFrame.LookVector
+
+					AutoDiveRunTrack = PlayGameRunAnimation(character, humanoid)
+					AutoDiveAnimationTrack = PlayDiveAnimation(humanoid, root, targetRoot.Position, true)
+					FireDiveThenSlideRemotes()
+					return
+				end
+			else
+				AutoDiveWasStealTargetHoldingBall = false
+			end
+		end
+
+		-- 2) AUTO DIVE check
+		if not diveEnabled then return end
+		if not (isGoalie and inPenalty and inSmallBox) then return end
 
 		local football, ballPart, inWorkspace = GetAutoDiveFootball()
 		if not football or not ballPart or not inWorkspace then return end
@@ -2110,7 +2301,6 @@ local function StartAutoDive()
 		local speed = vel.Magnitude
 		if speed < 10 then return end
 
-		-- Anti Juke filter: skip fake weak kicks when an enemy is right on the ball
 		if IsLikelyJuke(ballPart, speed) then return end
 
 		local isFastShot = speed >= AUTO_DIVE_FAST_BALL_SPEED
@@ -2132,6 +2322,14 @@ local function StartAutoDive()
 				humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
 			end
 
+			local toBallFlat = Vector3.new(ballPart.Position.X - root.Position.X, 0, ballPart.Position.Z - root.Position.Z)
+			local isFrontDive = false
+			if toBallFlat.Magnitude > 0.1 then
+				local frontDot = root.CFrame.LookVector:Dot(toBallFlat.Unit)
+				local ballIntoFrontDot = vel.Unit:Dot(-root.CFrame.LookVector)
+				isFrontDive = (frontDot >= AUTO_STEAL_FRONT_DOT_MIN) and (ballIntoFrontDot >= AUTO_STEAL_FRONT_DOT_MIN)
+			end
+
 			local goalCenter, goalDist = GetNearestGoalCenter(ballPart.Position, goalBoxes)
 
 			AutoDiveCurrentBurstSpeed = isFastShot and AUTO_DIVE_FAST_BURST_SPEED or AUTO_DIVE_BURST_SPEED
@@ -2140,10 +2338,13 @@ local function StartAutoDive()
 			local extraHang = AUTO_DIVE_AIR_HANG_MIN
 				+ math.random() * (AUTO_DIVE_AIR_HANG_MAX - AUTO_DIVE_AIR_HANG_MIN)
 
+			AutoDiveMode = "Dive"
 			AutoDiveInitialGoalCenter = goalCenter
 			AutoDiveInitialGoalDist = goalDist
 			AutoDiveTarget = predicted
 			AutoDiveBallPart = ballPart
+			AutoDiveAimLockActive = isFrontDive
+			AutoDiveAimLockTargetPos = isFrontDive and ballPart.Position or nil
 			AutoDiveBusy = true
 			AutoDiveBurstApplied = false
 			AutoDiveHadBallInWorkspace = true
@@ -2152,69 +2353,83 @@ local function StartAutoDive()
 			AutoDiveHangUntil = now + extraHang
 			AutoDiveActiveUntil = now + AUTO_DIVE_MAX_TIME + extraHang
 
-			AutoDiveDiveDir = ComputeLateralDiveDir(root, predicted)
+			if isFrontDive then
+				AutoDiveDiveDir = toBallFlat.Magnitude > 0.05 and toBallFlat.Unit or root.CFrame.LookVector
+			else
+				AutoDiveDiveDir = ComputeLateralDiveDir(root, predicted)
+			end
 
-			AutoDiveAnimationTrack = PlayDiveAnimation(humanoid, root, predicted)
-			ApplyDiveVelocity(root, predicted, true, true)
+			AutoDiveAnimationTrack = PlayDiveAnimation(humanoid, root, predicted, isFrontDive)
+			ApplyDiveVelocity(root, predicted, true, true, isFrontDive and AutoDiveDiveDir or nil)
 			AutoDiveBurstApplied = true
-			FireDiveRemote()
+			FireDiveThenSlideRemotes()
 		end
 	end)
 
 	Notify("Auto Dive", "Enabled")
 end
 
-ensureToggle("AutoDive", false)
-Goalie:AddToggle({
-	Title = "Auto Dive",
-	Flag = "AutoDive",
+Goalie:AddToggle("AutoDive", {
+	Text = "Auto Dive",
 	Default = false,
 	Callback = function(value)
-		ensureToggle("AutoDive").Value = value
 		if value then
 			StartAutoDive()
 		else
 			StopAutoDive()
 			if Toggles.AntiJuke and Toggles.AntiJuke.Value then
-				ensureToggle("AntiJuke").Value = false
+				Toggles.AntiJuke:SetValue(false)
 			end
 			if Toggles.AutoDiveNoCD and Toggles.AutoDiveNoCD.Value then
-				ensureToggle("AutoDiveNoCD").Value = false
+				Toggles.AutoDiveNoCD:SetValue(false)
+			end
+			if Toggles.AutoSteal and Toggles.AutoSteal.Value then
+				Toggles.AutoSteal:SetValue(false)
 			end
 			Notify("Auto Dive", "Disabled")
 		end
 	end,
 })
 
-ensureToggle("AntiJuke", false)
-Goalie:AddToggle({
-	Title = "Anti Juke",
-	Flag = "AntiJuke",
+Goalie:AddToggle("AutoSteal", {
+	Text = "Auto Steal",
 	Default = false,
+	Tooltip = "Smoothly turns and locks onto an enemy with the ball in the penalty box, then front-dives with Dive + Slide remotes.",
 	Callback = function(value)
-		ensureToggle("AntiJuke").Value = value
+		if value and (not AutoDiveConnection) then
+			StartAutoDive()
+		end
+		AutoDiveWasStealTargetHoldingBall = false
+		Notify("Auto Steal", value and "Enabled" or "Disabled")
+	end,
+})
+
+Goalie:AddToggle("AntiJuke", {
+	Text = "Anti Juke",
+	Default = false,
+	Tooltip = "Requires Auto Dive. Prevents diving on weak fake kicks when an enemy is close to the ball.",
+	Callback = function(value)
 		if value and (not Toggles.AutoDive or not Toggles.AutoDive.Value) then
 			if Toggles.AutoDive then
-				ensureToggle("AutoDive").Value = true
+				Toggles.AutoDive:SetValue(true)
 			end
 		end
 		Notify("Anti Juke", value and "Enabled" or "Disabled")
 	end,
 })
 
-ensureToggle("AutoDiveNoCD", false)
-Goalie:AddToggle({
-	Title = "No CD",
-	Flag = "AutoDiveNoCD",
+Goalie:AddToggle("AutoDiveNoCD", {
+	Text = "No CD",
 	Default = false,
+	Tooltip = "Adds No CD To Auto Dive and Auto Steal",
 	Callback = function(value)
-		ensureToggle("AutoDiveNoCD").Value = value
-		if value and (not Toggles.AutoDive or not Toggles.AutoDive.Value) then
-			if Toggles.AutoDive then
-				ensureToggle("AutoDive").Value = true
+		if value then
+			AutoDiveReadyAt = 0
+			if not AutoDiveConnection then
+				StartAutoDive()
 			end
 		end
-		Notify("Auto Dive No CD", value and "Adds No CD To Auto Dive" or "Using 2.5s CD")
+		Notify("Auto Dive No CD", value and "Adds No CD To Auto Dive & Auto Steal" or "Using 2.5s CD")
 	end,
 })
 
@@ -3739,7 +3954,7 @@ end
 local NEW_ANIM_A = "rbxassetid://18668827116"
 local NEW_ANIM_B = "rbxassetid://91664238379501"
 
--- 8) Orbital Ring Ã¢â‚¬â€œ rises, rapidly orbits player ~3s, slams, bounces, curves to goal
+-- 8) Orbital Ring â€“ rises, rapidly orbits player ~3s, slams, bounces, curves to goal
 local function runOrbitalRing()
 	if isBusy then return end
 	if not hasBall() then
@@ -3880,7 +4095,7 @@ local function runOrbitalRing()
 	cleanup(activeBall)
 end
 
--- 9) Vortex Spiral Ã¢â‚¬â€œ tight spinning rise then expands into wide spiral toward goal
+-- 9) Vortex Spiral â€“ tight spinning rise then expands into wide spiral toward goal
 local function runVortexSpiral()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -3972,7 +4187,7 @@ local function runVortexSpiral()
 	cleanup(activeBall)
 end
 
--- 10) Lightning Zigzag Ã¢â‚¬â€œ aggressive high-speed left-right zigs while advancing
+-- 10) Lightning Zigzag â€“ aggressive high-speed left-right zigs while advancing
 local function runLightningZigzag()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4070,7 +4285,7 @@ local function runLightningZigzag()
 	cleanup(activeBall)
 end
 
--- 11) Boomerang Curve Ã¢â‚¬â€œ shoots past goal then curves sharply back in
+-- 11) Boomerang Curve â€“ shoots past goal then curves sharply back in
 local function runBoomerangCurve()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4161,7 +4376,7 @@ local function runBoomerangCurve()
 	cleanup(activeBall)
 end
 
--- 12) Slingshot Arc Ã¢â‚¬â€œ pulls back then launches in a big powerful arc
+-- 12) Slingshot Arc â€“ pulls back then launches in a big powerful arc
 local function runSlingshotArc()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4248,7 +4463,7 @@ local function runSlingshotArc()
 	cleanup(activeBall)
 end
 
--- 13) Tornado Drop Ã¢â‚¬â€œ spins upward into a tornado, holds, then drops near goal
+-- 13) Tornado Drop â€“ spins upward into a tornado, holds, then drops near goal
 local function runTornadoDrop()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4353,7 +4568,7 @@ local function runTornadoDrop()
 	cleanup(activeBall)
 end
 
--- 14) Phantom Weave Ã¢â‚¬â€œ low weaving path that snakes around players then rises to goal
+-- 14) Phantom Weave â€“ low weaving path that snakes around players then rises to goal
 local function runPhantomWeave()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4464,7 +4679,7 @@ local function runPhantomWeave()
 	cleanup(activeBall)
 end
 
--- 15) Comet Slam Ã¢â‚¬â€œ fast high-angle launch that finishes with a hard downward slam near goal
+-- 15) Comet Slam â€“ fast high-angle launch that finishes with a hard downward slam near goal
 local function runCometSlam()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4819,210 +5034,232 @@ end
 
 ensureAbilityGui()
 
-ensureToggle("SkillMirageReturn", false)
-SkillsGroup:AddToggle({
-	Title = "Mirage Return Button",
-	Flag = "SkillMirageReturn",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillMirageReturn").Value = value
-		setAbilityButtonVisible("Mirage", value)
-	end,
+SkillsGroup:AddToggle("SkillMirageReturn", {
+    Text = "Mirage Return Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Mirage", value)
+    end,
 })
 
-ensureToggle("SkillRicochetDrive", false)
-SkillsGroup:AddToggle({
-	Title = "Ricochet Drive Button",
-	Flag = "SkillRicochetDrive",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillRicochetDrive").Value = value
-		setAbilityButtonVisible("Ricochet", value)
-	end,
+SkillsGroup:AddToggle("SkillRicochetDrive", {
+    Text = "Ricochet Drive Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Ricochet", value)
+    end,
 })
 
-ensureToggle("SkillPendulumSnap", false)
-SkillsGroup:AddToggle({
-	Title = "Pendulum Snap Button",
-	Flag = "SkillPendulumSnap",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillPendulumSnap").Value = value
-		setAbilityButtonVisible("Pendulum", value)
-	end,
+SkillsGroup:AddToggle("SkillPendulumSnap", {
+    Text = "Pendulum Snap Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Pendulum", value)
+    end,
 })
 
-ensureToggle("SkillFakeOutSwitchback", false)
-SkillsGroup:AddToggle({
-	Title = "Fake-Out Switch Button",
-	Flag = "SkillFakeOutSwitchback",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillFakeOutSwitchback").Value = value
-		setAbilityButtonVisible("Switchback", value)
-	end,
+SkillsGroup:AddToggle("SkillFakeOutSwitchback", {
+    Text = "Fake-Out Switch Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Switchback", value)
+    end,
 })
 
-ensureToggle("SkillStratosphereDrop", false)
-SkillsGroup:AddToggle({
-	Title = "Strat Drop Button",
-	Flag = "SkillStratosphereDrop",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillStratosphereDrop").Value = value
-		setAbilityButtonVisible("Strat", value)
-	end,
+SkillsGroup:AddToggle("SkillStratosphereDrop", {
+    Text = "Strat Drop Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Strat", value)
+    end,
 })
 
-ensureToggle("SkillGoalMirage", false)
-SkillsGroup:AddToggle({
-	Title = "Goal Mirage Button",
-	Flag = "SkillGoalMirage",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillGoalMirage").Value = value
-		setAbilityButtonVisible("GoalMirage", value)
-	end,
+SkillsGroup:AddToggle("SkillGoalMirage", {
+    Text = "Goal Mirage Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("GoalMirage", value)
+    end,
 })
 
-	ensureToggle("SkillAnkleBreakerWall", false)
-SkillsGroup:AddToggle({
-	Title = "Ankle-Breaker Wall Button",
-	Flag = "SkillAnkleBreakerWall",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillAnkleBreakerWall").Value = value
-		setAbilityButtonVisible("AnkleWall", value)
-	end,
+	SkillsGroup:AddToggle("SkillAnkleBreakerWall", {
+    Text = "Ankle-Breaker Wall Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("AnkleWall", value)
+    end,
 })
 
 -- New skill toggles
-ensureToggle("SkillOrbitalRing", false)
-SkillsGroup:AddToggle({
-	Title = "Orbital Ring Button",
-	Flag = "SkillOrbitalRing",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillOrbitalRing").Value = value
-		setAbilityButtonVisible("Orbital", value)
-	end,
+SkillsGroup:AddToggle("SkillOrbitalRing", {
+    Text = "Orbital Ring Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Orbital", value)
+    end,
 })
 
-ensureToggle("SkillVortexSpiral", false)
-SkillsGroup:AddToggle({
-	Title = "Vortex Spiral Button",
-	Flag = "SkillVortexSpiral",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillVortexSpiral").Value = value
-		setAbilityButtonVisible("Vortex", value)
-	end,
+SkillsGroup:AddToggle("SkillVortexSpiral", {
+    Text = "Vortex Spiral Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Vortex", value)
+    end,
 })
 
-ensureToggle("SkillLightningZigzag", false)
-SkillsGroup:AddToggle({
-	Title = "Lightning Zigzag Button",
-	Flag = "SkillLightningZigzag",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillLightningZigzag").Value = value
-		setAbilityButtonVisible("Lightning", value)
-	end,
+SkillsGroup:AddToggle("SkillLightningZigzag", {
+    Text = "Lightning Zigzag Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Lightning", value)
+    end,
 })
 
-ensureToggle("SkillBoomerangCurve", false)
-SkillsGroup:AddToggle({
-	Title = "Boomerang Curve Button",
-	Flag = "SkillBoomerangCurve",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillBoomerangCurve").Value = value
-		setAbilityButtonVisible("Boomerang", value)
-	end,
+SkillsGroup:AddToggle("SkillBoomerangCurve", {
+    Text = "Boomerang Curve Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Boomerang", value)
+    end,
 })
 
-ensureToggle("SkillSlingshotArc", false)
-SkillsGroup:AddToggle({
-	Title = "Slingshot Arc Button",
-	Flag = "SkillSlingshotArc",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillSlingshotArc").Value = value
-		setAbilityButtonVisible("Slingshot", value)
-	end,
+SkillsGroup:AddToggle("SkillSlingshotArc", {
+    Text = "Slingshot Arc Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Slingshot", value)
+    end,
 })
 
-ensureToggle("SkillTornadoDrop", false)
-SkillsGroup:AddToggle({
-	Title = "Tornado Drop Button",
-	Flag = "SkillTornadoDrop",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillTornadoDrop").Value = value
-		setAbilityButtonVisible("Tornado", value)
-	end,
+SkillsGroup:AddToggle("SkillTornadoDrop", {
+    Text = "Tornado Drop Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Tornado", value)
+    end,
 })
 
-ensureToggle("SkillPhantomWeave", false)
-SkillsGroup:AddToggle({
-	Title = "Phantom Weave Button",
-	Flag = "SkillPhantomWeave",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillPhantomWeave").Value = value
-		setAbilityButtonVisible("Phantom", value)
-	end,
+SkillsGroup:AddToggle("SkillPhantomWeave", {
+    Text = "Phantom Weave Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Phantom", value)
+    end,
 })
 
-ensureToggle("SkillCometSlam", false)
-SkillsGroup:AddToggle({
-	Title = "Comet Slam Button",
-	Flag = "SkillCometSlam",
-	Default = false,
-	Callback = function(value)
-		ensureToggle("SkillCometSlam").Value = value
-		setAbilityButtonVisible("Comet", value)
-	end,
+SkillsGroup:AddToggle("SkillCometSlam", {
+    Text = "Comet Slam Button",
+    Default = false,
+    Callback = function(value)
+        setAbilityButtonVisible("Comet", value)
+    end,
 })
 
 
--- ability gui cleanup handled below
+Library:OnUnload(function()
+    if abilityGui then
+        abilityGui:Destroy()
+        abilityGui = nil
+        abilityHolder = nil
+    end
+end)
 
-end -- end Custom Skills do-block
-
---==================================================
--- CLEANUP HELPER
---==================================================
-
-local function GlobalCleanup()
-	pcall(function()
-		StopTPWalk()
-		if TPWalkRespawnConnection then
-			TPWalkRespawnConnection:Disconnect()
-			TPWalkRespawnConnection = nil
-		end
-		DisableFlyingBall()
-		ClearPrediction()
-		StopAutoDribble()
-		StopHitbox()
-		StopAutoDive()
-		StopFreecam()
-		RemoveFreecamButton()
-		DisableAbilityCooldown()
-		StopMetavision()
-		if abilityGui then
-			abilityGui:Destroy()
-			abilityGui = nil
-			abilityHolder = nil
-		end
-	end)
 end
+
+--==================================================
+-- UI SETTINGS
+--==================================================
+
+local MenuGroup = Other
+
+MenuGroup:AddLabel("Menu Keybind")
+    :AddKeyPicker("MenuKeybind", {
+        Default = "RightShift",
+        NoUI = true,
+        Text = "Toggle Menu",
+    })
+
+Library.ToggleKeybind = Options.MenuKeybind
+
+MenuGroup:AddToggle("ShowKeybindMenu", {
+    Text = "Show Keybind Menu",
+    Default = Library.KeybindFrame.Visible,
+
+    Callback = function(value)
+        Library.KeybindFrame.Visible = value
+    end,
+})
+
+MenuGroup:AddToggle("CustomCursor", {
+    Text = "Custom Cursor",
+    Default = Library.ShowCustomCursor,
+
+    Callback = function(value)
+        Library.ShowCustomCursor = value
+    end,
+})
+
+MenuGroup:AddDivider()
+
+MenuGroup:AddButton({
+    Text = "Unload Script",
+    Func = function()
+        Library:Unload()
+    end,
+
+    Tooltip = "Disables the UI and cleans up active features.",
+})
+
+--==================================================
+-- THEME MANAGER & SAVE MANAGER
+--==================================================
+
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+
+SaveManager:IgnoreThemeSettings()
+SaveManager:SetIgnoreIndexes({
+    "MenuKeybind",
+})
+
+ThemeManager:SetFolder("BlueLockUltimate")
+SaveManager:SetFolder("BlueLockUltimate")
+
+SaveManager:BuildConfigSection(Tabs.Settings)
+ThemeManager:ApplyToTab(Tabs.Settings)
+
+--==================================================
+-- CLEANUP
+--==================================================
+
+Library:OnUnload(function()
+
+    StopTPWalk()
+
+    if TPWalkRespawnConnection then
+        TPWalkRespawnConnection:Disconnect()
+        TPWalkRespawnConnection = nil
+    end
+
+    DisableFlyingBall()
+    ClearPrediction()
+    StopAutoDribble()
+    StopHitbox()
+    StopAutoDive()
+    StopFreecam()
+    RemoveFreecamButton()
+    DisableAbilityCooldown()
+	StopMetavision()
+
+end)
 
 --==================================================
 -- FINISHED
 --==================================================
 
 Notify(
-	"Blue Lock Rivals: Ultimate",
-	"Successfully loaded! (SemestaLib V4)"
+    "Blue Lock Rivals: Ultimate",
+    "Successfully loaded!"
 )
+
+SaveManager:LoadAutoloadConfig()
