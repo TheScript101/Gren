@@ -20,7 +20,11 @@ local Player = Players.LocalPlayer
 -- LOAD UI LIBRARY (SemestaLib)
 --==================================================
 
-local Semesta = loadstring(game:HttpGet("https://raw.githubusercontent.com/TheScript101/Gren/refs/heads/main/BlueLock/GUI/Semesta.lua"))()
+local _semSrc = game:HttpGet("https://raw.githubusercontent.com/TheScript101/Gren/refs/heads/main/BlueLock/GUI/Semesta.lua")
+local _semChunk, _semErr = loadstring(_semSrc)
+assert(_semChunk, "SemestaLib compile failed: " .. tostring(_semErr))
+local Semesta = _semChunk()
+assert(Semesta and Semesta.CreateWindow, "SemestaLib missing CreateWindow")
 
 local Win = Semesta:CreateWindow({
 	Title = "Blue Lock Rivals: Ultimate",
@@ -503,11 +507,7 @@ local function StartPrediction()
         for i = 1, SEGMENTS do
             local segment = PredictionSegments[i]
 
-            if hitSurface then
-                segment.Transparency = 1
-                continue
-            end
-
+            if not hitSurface then
             local magnusAccel = angVel:Cross(currentVel) * MAGNUS_STRENGTH
 
             if isRolling then
@@ -595,6 +595,7 @@ local function StartPrediction()
 
             currentPos = nextPos
             currentVel = nextVel
+            end -- not hitSurface
         end
     end)
 end
@@ -635,11 +636,11 @@ local META_SURFACE_OFFSET = 0.08
 local META_GOAL_PAD = 0.35
 local META_VEL_SMOOTH = 0.45 -- 0 = raw velocity, higher = less replication jitter
 
-local MetaFolder: Folder? = nil
-local MetaCylinders: { Part } = {}
-local MetaConnection: RBXScriptConnection? = nil
-local MetaSmoothedVel: Vector3? = nil
-local MetaRayParams: RaycastParams? = nil
+local MetaFolder = nil
+local MetaCylinders = {}
+local MetaConnection = nil
+local MetaSmoothedVel = nil
+local MetaRayParams = nil
 
 local GOAL_CORNER_OFFSETS = {
 	Vector3.new(-0.5, -0.5, -0.5), Vector3.new(-0.5, -0.5,  0.5),
@@ -668,7 +669,7 @@ local function StopMetavision()
 	MetaRayParams = nil
 end
 
-local function IsBallInstance(inst: Instance?, football: Instance): boolean
+local function IsBallInstance(inst: Instance?, football: Instance)
 	return inst == football or (inst ~= nil and inst:IsDescendantOf(football))
 end
 
@@ -711,7 +712,7 @@ local function GetGoalBoxes()
 	return boxes
 end
 
-local function IntersectSegmentGoalBox(p0: Vector3, p1: Vector3, box): (number?, Vector3?)
+local function IntersectSegmentGoalBox(p0: Vector3, p1: Vector3, box)
 	local localP0 = box.cframe:PointToObjectSpace(p0)
 	local localP1 = box.cframe:PointToObjectSpace(p1)
 	local dir = localP1 - localP0
@@ -751,7 +752,7 @@ local function IntersectSegmentGoalBox(p0: Vector3, p1: Vector3, box): (number?,
 	return nil, nil
 end
 
-local function RaycastExcludingBall(origin: Vector3, delta: Vector3, football: Instance): RaycastResult?
+local function RaycastExcludingBall(origin: Vector3, delta: Vector3, football: Instance)
 	if not MetaRayParams or not MetaFolder then
 		return nil
 	end
@@ -875,11 +876,7 @@ local function StartMetavision()
 
 		for i = 1, META_SEGMENTS do
 			local cyl = MetaCylinders[i]
-			if stopped then
-				cyl.Transparency = 1
-				continue
-			end
-
+			if not stopped then
 			local accel = gravity + angVel:Cross(curVel) * META_MAGNUS_STRENGTH
 			local nextVel = (curVel + accel * META_TIME_STEP) * dragFactor
 			local candPos = curPos + curVel * META_TIME_STEP + 0.5 * accel * (META_TIME_STEP ^ 2)
@@ -922,6 +919,7 @@ local function StartMetavision()
 			if hitSomething then
 				stopped = true
 			end
+			end -- not stopped
 		end
 	end)
 end
@@ -1195,9 +1193,7 @@ local function EnableAbilityCooldown()
 
             legacy["Ability" .. number] = 0
             legacy:AbilityCooldown(
-                string.gsub(number, "One", "1")
-                    :gsub("Two", "2")
-                    :gsub("Three", "3"),
+                string.gsub(number, "One", "1")("Two", "2")("Three", "3"),
                 0
             )
         end
@@ -2501,8 +2497,8 @@ local AB_JUKE_LAND_DIST = 26 -- Lands far away so they can't slide into it
 local AB_AVOID_RADIUS = 14
 local AB_AVOID_OFFSET = 28
 
-local ankleSelfBtn: TextButton? = nil
-local ankleOtherBtn: TextButton? = nil
+local ankleSelfBtn = nil
+local ankleOtherBtn = nil
 
 local MR_ANIMATION_ID = "rbxassetid://18668827116"
 local RD_ANIMATION_ID = "rbxassetid://91664238379501"
@@ -2571,14 +2567,14 @@ local ricochetCornerIndex = 0
 local pendulumSign = 1
 local switchbackSign = 1
 local isBusy = false
-local activeBall: BasePart? = nil
-local mirageBtn: TextButton? = nil
-local ricochetBtn: TextButton? = nil
-local pendulumBtn: TextButton? = nil
-local switchbackBtn: TextButton? = nil
-local stratBtn: TextButton? = nil
-local stratOtherBtn: TextButton? = nil
-local goalMirageBtn: TextButton? = nil
+local activeBall = nil
+local mirageBtn = nil
+local ricochetBtn = nil
+local pendulumBtn = nil
+local switchbackBtn = nil
+local stratBtn = nil
+local stratOtherBtn = nil
+local goalMirageBtn = nil
 
 local function getGuiParent()
 	return player:WaitForChild("PlayerGui")
@@ -2684,14 +2680,14 @@ local function showCenterNotice(msg: string)
 	end)
 end
 
-local function hasBall(): boolean
+local function hasBall()
 	local charFolder = workspace:FindFirstChild(player.Name)
 	local values = charFolder and charFolder:FindFirstChild("Values")
 	local hb = values and values:FindFirstChild("HasBall")
 	return hb ~= nil and hb:IsA("BoolValue") and hb.Value == true
 end
 
-local function extractBasePart(obj: Instance?): BasePart?
+local function extractBasePart(obj: Instance?)
 	if not obj then return nil end
 	if obj:IsA("BasePart") then return obj end
 	if obj:IsA("Model") then
@@ -2705,7 +2701,7 @@ local function extractBasePart(obj: Instance?): BasePart?
 	return nil
 end
 
-local function findBallPart(): BasePart?
+local function findBallPart()
 	local wsBall = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 	if wsBall then return wsBall end
 
@@ -2733,7 +2729,7 @@ local function clearMovers(ball: BasePart?)
 end
 
 local function ensureMovers(ball: BasePart)
-	local bv = ball:FindFirstChild("AuraBV") :: BodyVelocity?
+	local bv = ball:FindFirstChild("AuraBV")
 	if not bv then
 		bv = Instance.new("BodyVelocity")
 		bv.Name = "AuraBV"
@@ -2742,7 +2738,7 @@ local function ensureMovers(ball: BasePart)
 		bv.Parent = ball
 	end
 
-	local bg = ball:FindFirstChild("AuraBG") :: BodyGyro?
+	local bg = ball:FindFirstChild("AuraBG")
 	if not bg then
 		bg = Instance.new("BodyGyro")
 		bg.Name = "AuraBG"
@@ -2758,18 +2754,13 @@ local function playAnim(humanoid: Humanoid, animId: string)
 	local animator = humanoid:FindFirstChildOfClass("Animator") or Instance.new("Animator", humanoid)
 	local anim = Instance.new("Animation")
 	anim.AnimationId = animId
-	animator:LoadAnimation(anim):Play()
+	animator:LoadAnimation(anim)()
 end
 
 local function fireShoot()
 	local ok, err = pcall(function()
 		local re = ReplicatedStorage
-			:WaitForChild("Packages")
-			:WaitForChild("Knit")
-			:WaitForChild("Services")
-			:WaitForChild("BallService")
-			:WaitForChild("RE")
-			:WaitForChild("Shoot")
+			:WaitForChild("Packages")("Knit")("Services")("BallService")("RE")("Shoot")
 		re:FireServer(KICK_POWER, nil, nil, KICK_DIR)
 	end)
 	if not ok then
@@ -2777,7 +2768,7 @@ local function fireShoot()
 	end
 end
 
-local function getGoalPosition(goalInstance: Instance?): Vector3?
+local function getGoalPosition(goalInstance: Instance?)
 	if not goalInstance then return nil end
 	if goalInstance:IsA("BasePart") then
 		return goalInstance.Position
@@ -2797,7 +2788,7 @@ local function getGoalPosition(goalInstance: Instance?): Vector3?
 	return nil
 end
 
-local function getEnemyGoalPosition(): Vector3?
+local function getEnemyGoalPosition()
 	local team = player.Team
 	if not team then return nil end
 
@@ -2823,7 +2814,7 @@ local function getTeammateCandidates(fromPos: Vector3): { BasePart }
 	for _, other in ipairs(Players:GetPlayers()) do
 		if other ~= player and other.Team == myTeam and other.Character then
 			local hum = other.Character:FindFirstChildOfClass("Humanoid")
-			local hrp = other.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local hrp = other.Character:FindFirstChild("HumanoidRootPart")
 			if hum and hum.Health > 0 and hrp then
 				table.insert(entries, { root = hrp, dist = (hrp.Position - fromPos).Magnitude })
 			end
@@ -2841,18 +2832,18 @@ local function getTeammateCandidates(fromPos: Vector3): { BasePart }
 	return roots
 end
 
-local function pickTeammateRoot(fromPos: Vector3): BasePart?
+local function pickTeammateRoot(fromPos: Vector3)
 	local candidates = getTeammateCandidates(fromPos)
 	return candidates[1]
 end
 
-local function pickRandomTeammateRoot(fromPos: Vector3): BasePart?
+local function pickRandomTeammateRoot(fromPos: Vector3)
 	local candidates = getTeammateCandidates(fromPos)
 	if #candidates == 0 then return nil end
 	return candidates[math.random(1, #candidates)]
 end
 
-local function getAvoidOffsetForSegment(segStart: Vector3, segEnd: Vector3, right: Vector3): Vector3
+local function getAvoidOffsetForSegment(segStart: Vector3, segEnd: Vector3, right: Vector3)
 	local closestDist = math.huge
 	local avoidSign = 0
 
@@ -2863,13 +2854,13 @@ local function getAvoidOffsetForSegment(segStart: Vector3, segEnd: Vector3, righ
 				local seg = segEnd - segStart
 				local segLenSq = seg:Dot(seg)
 				if segLenSq > 0.01 then
-					local t = math.clamp((hrp.Position - segStart):Dot(seg) / segLenSq, 0, 1)
+					local t = math.clamp((hrp.Position - segStart)(seg) / segLenSq, 0, 1)
 					local closestPt = segStart + seg * t
 					local offset = hrp.Position - closestPt
 					local flatDist = Vector3.new(offset.X, 0, offset.Z).Magnitude
 					if flatDist < RD_BOUNCE_AVOID_RADIUS and flatDist < closestDist then
 						closestDist = flatDist
-						local sideDot = Vector3.new(offset.X, 0, offset.Z):Dot(right)
+						local sideDot = Vector3.new(offset.X, 0, offset.Z)(right)
 						avoidSign = sideDot >= 0 and -1 or 1
 					end
 				end
@@ -2880,7 +2871,7 @@ local function getAvoidOffsetForSegment(segStart: Vector3, segEnd: Vector3, righ
 	return right * (avoidSign * RD_BOUNCE_AVOID_OFFSET)
 end
 
-local function isBlocked(pos: Vector3, radius: number): boolean
+local function isBlocked(pos: Vector3, radius: number)
 	for _, other in ipairs(Players:GetPlayers()) do
 		if other ~= player and other.Character then
 			local hrp = other.Character:FindFirstChild("HumanoidRootPart")
@@ -2892,7 +2883,7 @@ local function isBlocked(pos: Vector3, radius: number): boolean
 	return false
 end
 
-local function pickApproachOffset(rootPos: Vector3, forward: Vector3, right: Vector3, sideSign: number): Vector3
+local function pickApproachOffset(rootPos: Vector3, forward: Vector3, right: Vector3, sideSign: number)
 	local candidates = {
 		right * (sideSign * 16) + Vector3.new(0, 4, 0),
 		-forward * 14 + right * (sideSign * 10) + Vector3.new(0, 2, 0),
@@ -2909,7 +2900,7 @@ local function pickApproachOffset(rootPos: Vector3, forward: Vector3, right: Vec
 	return Vector3.new(0, 16, 0)
 end
 
-local function getPredictedRootPosition(root: BasePart, smoothedVel: Vector3, u: number, leadSeconds: number, maxDist: number): Vector3
+local function getPredictedRootPosition(root: BasePart, smoothedVel: Vector3, u: number, leadSeconds: number, maxDist: number)
 	local basePos = root.Position + Vector3.new(0, 1.5, 0)
 	local flatVel = Vector3.new(smoothedVel.X, 0, smoothedVel.Z)
 	local leadOffset = flatVel * (leadSeconds * (1 - 0.5 * u))
@@ -2947,7 +2938,7 @@ local function runMirageReturn()
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not humanoid or not root then return end
 
 	isBusy = true
@@ -2960,8 +2951,7 @@ local function runMirageReturn()
 		task.wait(0.5)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 30 do
+		local ball = 1, 30 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.05)
@@ -3095,8 +3085,7 @@ local function runRicochetDrive()
 		task.wait(0.5)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 30 do
+		local ball = 1, 30 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.05)
@@ -3242,7 +3231,7 @@ local function runPendulumSnap()
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not humanoid or not root then return end
 
 	isBusy = true
@@ -3254,8 +3243,7 @@ local function runPendulumSnap()
 		task.wait(0.5)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 30 do
+		local ball = 1, 30 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.05)
@@ -3382,7 +3370,7 @@ local function runFakeOutSwitchback()
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not humanoid or not root then return end
 
 	isBusy = true
@@ -3394,8 +3382,7 @@ local function runFakeOutSwitchback()
 		task.wait(0.5)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 30 do
+		local ball = 1, 30 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.05)
@@ -3524,7 +3511,7 @@ local function runStratosphereDrop(targetMode: string?)
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not humanoid or not root then return end
 
 	if targetMode == "Other" then
@@ -3543,8 +3530,7 @@ local function runStratosphereDrop(targetMode: string?)
 		task.wait(0.5)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 30 do
+		local ball = 1, 30 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.05)
@@ -3666,7 +3652,7 @@ local function runGoalMirage()
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local goal = getEnemyGoalPosition()
 	if not humanoid or not root or not goal then
 		showCenterNotice("Enemy Goal Not Found.")
@@ -3681,8 +3667,7 @@ local function runGoalMirage()
 		task.wait(0.45)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 30 do
+		local ball = 1, 30 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.05)
@@ -3753,7 +3738,7 @@ local function runGoalMirage()
 
 			-- Check if we are about to hit a side wall (raycast)
 			local wallHit = workspace:Raycast(ball.Position, rightVec * (sideSign * 5.5), rayParams)
-			local lateralFromCenter = (ball.Position - centerLine):Dot(right)
+			local lateralFromCenter = (ball.Position - centerLine)(right)
 
 			if wallHit then
 				-- Flip direction on wall hit
@@ -3829,7 +3814,7 @@ local function runAnkleBreakerWall(targetMode: string?)
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local goalPos = getEnemyGoalPosition()
 	if not humanoid or not root or not goalPos then
 		showCenterNotice("Enemy Goal Not Found.")
@@ -3849,8 +3834,7 @@ local function runAnkleBreakerWall(targetMode: string?)
 		task.wait(0.45)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 30 do
+		local ball = 1, 30 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.05)
@@ -3871,11 +3855,11 @@ local function runAnkleBreakerWall(targetMode: string?)
 		local smoothedVel = Vector3.zero
 
 		-- Gather living enemy roots sorted closest-to-farthest
-		local enemies: { BasePart } = {}
+		local enemies = {}
 		for _, other in ipairs(Players:GetPlayers()) do
 			if other ~= player and other.Team ~= myTeam and other.Character then
 				local hum = other.Character:FindFirstChildOfClass("Humanoid")
-				local hrp = other.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				local hrp = other.Character:FindFirstChild("HumanoidRootPart")
 				if hum and hum.Health > 0 and hrp then
 					table.insert(enemies, hrp)
 				end
@@ -3931,8 +3915,7 @@ local function runAnkleBreakerWall(targetMode: string?)
 			for pass = 1, jukesPerEnemy do
 				for _, enemyRoot in ipairs(enemies) do
 					if (os.clock() - startedAt) >= 7.6 then break end
-					if not enemyRoot or not enemyRoot.Parent then continue end
-
+					if enemyRoot and enemyRoot.Parent then
 					ball = findBallPart() or ball
 					activeBall = ball
 
@@ -3962,6 +3945,7 @@ local function runAnkleBreakerWall(targetMode: string?)
 					)
 					local jukeCtrlOffset = right * (jukeSide * 12) + Vector3.new(0, AB_JUKE_HEIGHT + (pass * 4), 0)
 					steerSegment(ball.Position, landPos, jukeCtrlOffset, math.clamp(segTimeScale * 0.58, 0.42, 1.15), false)
+					end -- enemyRoot valid
 				end
 			end
 		end
@@ -4000,7 +3984,7 @@ end
 local NEW_ANIM_A = "rbxassetid://18668827116"
 local NEW_ANIM_B = "rbxassetid://91664238379501"
 
--- 8) Orbital Ring ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ rises, rapidly orbits player ~3s, slams, bounces, curves to goal
+-- 8) Orbital Ring - rises, rapidly orbits player ~3s, slams, bounces, curves to goal
 local function runOrbitalRing()
 	if isBusy then return end
 	if not hasBall() then
@@ -4010,7 +3994,7 @@ local function runOrbitalRing()
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local goalPos = getEnemyGoalPosition()
 	if not humanoid or not root or not goalPos then
 		showCenterNotice("Enemy Goal Not Found.")
@@ -4025,8 +4009,7 @@ local function runOrbitalRing()
 		task.wait(0.4)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 25 do
+		local ball = 1, 25 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.04)
@@ -4141,14 +4124,14 @@ local function runOrbitalRing()
 	cleanup(activeBall)
 end
 
--- 9) Vortex Spiral ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ tight spinning rise then expands into wide spiral toward goal
+-- 9) Vortex Spiral - tight spinning rise then expands into wide spiral toward goal
 local function runVortexSpiral()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local goalPos = getEnemyGoalPosition()
 	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
 
@@ -4160,8 +4143,7 @@ local function runVortexSpiral()
 		task.wait(0.4)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 25 do
+		local ball = 1, 25 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.04)
@@ -4233,14 +4215,14 @@ local function runVortexSpiral()
 	cleanup(activeBall)
 end
 
--- 10) Lightning Zigzag ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ aggressive high-speed left-right zigs while advancing
+-- 10) Lightning Zigzag - aggressive high-speed left-right zigs while advancing
 local function runLightningZigzag()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local goalPos = getEnemyGoalPosition()
 	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
 
@@ -4252,8 +4234,7 @@ local function runLightningZigzag()
 		task.wait(0.35)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 25 do
+		local ball = 1, 25 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.04)
@@ -4331,14 +4312,14 @@ local function runLightningZigzag()
 	cleanup(activeBall)
 end
 
--- 11) Boomerang Curve ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ shoots past goal then curves sharply back in
+-- 11) Boomerang Curve - shoots past goal then curves sharply back in
 local function runBoomerangCurve()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local goalPos = getEnemyGoalPosition()
 	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
 
@@ -4350,8 +4331,7 @@ local function runBoomerangCurve()
 		task.wait(0.4)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 25 do
+		local ball = 1, 25 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.04)
@@ -4422,14 +4402,14 @@ local function runBoomerangCurve()
 	cleanup(activeBall)
 end
 
--- 12) Slingshot Arc ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ pulls back then launches in a big powerful arc
+-- 12) Slingshot Arc - pulls back then launches in a big powerful arc
 local function runSlingshotArc()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local goalPos = getEnemyGoalPosition()
 	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
 
@@ -4441,8 +4421,7 @@ local function runSlingshotArc()
 		task.wait(0.4)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 25 do
+		local ball = 1, 25 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.04)
@@ -4509,14 +4488,14 @@ local function runSlingshotArc()
 	cleanup(activeBall)
 end
 
--- 13) Tornado Drop ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ spins upward into a tornado, holds, then drops near goal
+-- 13) Tornado Drop - spins upward into a tornado, holds, then drops near goal
 local function runTornadoDrop()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local goalPos = getEnemyGoalPosition()
 	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
 
@@ -4528,8 +4507,7 @@ local function runTornadoDrop()
 		task.wait(0.4)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 25 do
+		local ball = 1, 25 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.04)
@@ -4614,14 +4592,14 @@ local function runTornadoDrop()
 	cleanup(activeBall)
 end
 
--- 14) Phantom Weave ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ low weaving path that snakes around players then rises to goal
+-- 14) Phantom Weave - low weaving path that snakes around players then rises to goal
 local function runPhantomWeave()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local goalPos = getEnemyGoalPosition()
 	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
 
@@ -4633,8 +4611,7 @@ local function runPhantomWeave()
 		task.wait(0.35)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 25 do
+		local ball = 1, 25 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.04)
@@ -4725,14 +4702,14 @@ local function runPhantomWeave()
 	cleanup(activeBall)
 end
 
--- 15) Comet Slam ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ fast high-angle launch that finishes with a hard downward slam near goal
+-- 15) Comet Slam - fast high-angle launch that finishes with a hard downward slam near goal
 local function runCometSlam()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
 
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local goalPos = getEnemyGoalPosition()
 	if not humanoid or not root or not goalPos then showCenterNotice("Enemy Goal Not Found.") return end
 
@@ -4744,8 +4721,7 @@ local function runCometSlam()
 		task.wait(0.4)
 		fireShoot()
 
-		local ball: BasePart?
-		for _ = 1, 25 do
+		local ball = 1, 25 do
 			ball = extractBasePart(workspace:FindFirstChild(BALL_NAME))
 			if ball then break end
 			task.wait(0.04)
@@ -4812,8 +4788,8 @@ local function runCometSlam()
 end
 
 -- Compact, individually-toggleable buttons for the Custom Skills tab.
-local abilityGui: ScreenGui? = nil
-local abilityHolder: Frame? = nil
+local abilityGui = nil
+local abilityHolder = nil
 local abilityButtons = {}
 
 local abilitySpecs = {
