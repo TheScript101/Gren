@@ -27,21 +27,27 @@ local Win = Semesta:CreateWindow({
 	Size = Vector2.new(665, 355),
 	Layout = "Sidebar",
 	Theme = "Midnight",
-	Font = "Merriweather",
-	FontSize = 150,
-	Borders = true,
-	AccentCycle = false,
 	SaveName = "BlueLockUltimate_V4",
 	GuiName = "BlueLockUltimate_V4",
 	ToggleKey = Enum.KeyCode.RightShift,
 	ToggleIcon = "menu",
 	Icon = "sparkles",
+	borders = true,
 	StartOpen = true,
-	Settings = true,               -- keep Settings tab
-	LayoutTab = false,             -- layout options moved into Settings
+	Settings = true,
 	Bubble = true,
 	Loading = { Subtitle = "Blue Lock Rivals: Ultimate | V4" },
 })
+
+-- Apply preferred look after window exists (library Settings tab also controls these)
+pcall(function()
+	if Win.SetTheme then Win:SetTheme("Midnight") end
+	if Win.SetFlag then
+		Win:SetFlag("Theme", "Midnight")
+		Win:SetFlag("Layout", "Sidebar")
+		Win:SetFlag("Borders", true)
+	end
+end)
 
 -- Compatibility layer so the rest of the script can still use Toggles.XXX.Value
 local Toggles = {}
@@ -1419,7 +1425,7 @@ Hitbox:AddSlider({
 			ApplyHitbox()
 		end
 	end,
-}))
+})
 
 makeToggleProxy("HitboxEnabled", false)
 Hitbox:AddToggle({
@@ -3994,7 +4000,7 @@ end
 local NEW_ANIM_A = "rbxassetid://18668827116"
 local NEW_ANIM_B = "rbxassetid://91664238379501"
 
--- 8) Orbital Ring Ã¢â‚¬â€œ rises, rapidly orbits player ~3s, slams, bounces, curves to goal
+-- 8) Orbital Ring ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ rises, rapidly orbits player ~3s, slams, bounces, curves to goal
 local function runOrbitalRing()
 	if isBusy then return end
 	if not hasBall() then
@@ -4135,7 +4141,7 @@ local function runOrbitalRing()
 	cleanup(activeBall)
 end
 
--- 9) Vortex Spiral Ã¢â‚¬â€œ tight spinning rise then expands into wide spiral toward goal
+-- 9) Vortex Spiral ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ tight spinning rise then expands into wide spiral toward goal
 local function runVortexSpiral()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4227,7 +4233,7 @@ local function runVortexSpiral()
 	cleanup(activeBall)
 end
 
--- 10) Lightning Zigzag Ã¢â‚¬â€œ aggressive high-speed left-right zigs while advancing
+-- 10) Lightning Zigzag ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ aggressive high-speed left-right zigs while advancing
 local function runLightningZigzag()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4325,7 +4331,7 @@ local function runLightningZigzag()
 	cleanup(activeBall)
 end
 
--- 11) Boomerang Curve Ã¢â‚¬â€œ shoots past goal then curves sharply back in
+-- 11) Boomerang Curve ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ shoots past goal then curves sharply back in
 local function runBoomerangCurve()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4416,7 +4422,7 @@ local function runBoomerangCurve()
 	cleanup(activeBall)
 end
 
--- 12) Slingshot Arc Ã¢â‚¬â€œ pulls back then launches in a big powerful arc
+-- 12) Slingshot Arc ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ pulls back then launches in a big powerful arc
 local function runSlingshotArc()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4503,7 +4509,7 @@ local function runSlingshotArc()
 	cleanup(activeBall)
 end
 
--- 13) Tornado Drop Ã¢â‚¬â€œ spins upward into a tornado, holds, then drops near goal
+-- 13) Tornado Drop ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ spins upward into a tornado, holds, then drops near goal
 local function runTornadoDrop()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4608,7 +4614,7 @@ local function runTornadoDrop()
 	cleanup(activeBall)
 end
 
--- 14) Phantom Weave Ã¢â‚¬â€œ low weaving path that snakes around players then rises to goal
+-- 14) Phantom Weave ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ low weaving path that snakes around players then rises to goal
 local function runPhantomWeave()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
@@ -4719,7 +4725,7 @@ local function runPhantomWeave()
 	cleanup(activeBall)
 end
 
--- 15) Comet Slam Ã¢â‚¬â€œ fast high-angle launch that finishes with a hard downward slam near goal
+-- 15) Comet Slam ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“ fast high-angle launch that finishes with a hard downward slam near goal
 local function runCometSlam()
 	if isBusy then return end
 	if not hasBall() then showCenterNotice("You Need The Ball For This To Work.") return end
