@@ -1963,7 +1963,7 @@ local function PlayDiveAnimation(humanoid, root, targetPos, forceFront)
 	end)
 	if ok and track then
 		for _, playing in ipairs(animator:GetPlayingAnimationTracks()) do
-			if playing \~= track then
+			if playing ~= track then
 				pcall(function() playing:Stop(0) end)
 			end
 		end
