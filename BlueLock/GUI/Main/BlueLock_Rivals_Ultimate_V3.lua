@@ -1667,6 +1667,7 @@ local AutoDiveCurrentBurstSpeed = 125
 local AutoDiveCurrentMinSpeed = 45
 local AutoDiveInitialGoalDist = math.huge
 local AutoDiveInitialGoalCenter = nil
+local AutoDiveLastBallGoalDist = math.huge
 
 -- Tuning (Normal)
 local AUTO_DIVE_MAX_RANGE = 55
@@ -1689,14 +1690,20 @@ local AUTO_DIVE_MIN_LATERAL_RATIO = 0.78
 local AUTO_DIVE_MAX_FORWARD_RATIO = 0.45
 local AUTO_DIVE_REQUIRE_GK_STATE = true
 
+-- Goal-bound detection tuning
+local AUTO_DIVE_REQUIRE_GOAL_TARGET = true
+local AUTO_DIVE_GOAL_SIM_TIME = 0.95
+local AUTO_DIVE_GOAL_BOX_PAD = Vector3.new(1, 1.3, 1)
+
 -- Anti Juke tuning (ignores weak taps/fakes when an enemy is right on the ball)
 local ANTI_JUKE_MIN_SPEED = 36              -- Real shots usually exceed weak fake-kick taps
 local ANTI_JUKE_ENEMY_BALL_DIST = 11.5      -- If an enemy is within this range of a slow ball, treat as a juke
 local ANTI_JUKE_STRONG_OVERRIDE_SPEED = 55  -- Always treat as a real shot if speed >= this
 
--- Post-rebound / rebound-away guard
-local AUTO_DIVE_REBOUND_GOAL_MARGIN = 6.0   -- Cancel latch if ball moves this much farther from goal
-local AUTO_DIVE_REBOUND_AWAY_DOT = -0.20    -- Cancel if ball velocity points away from nearest goal
+-- Post-rebound / fake-kick pullback guard
+local AUTO_DIVE_REBOUND_GOAL_MARGIN = 4.0   -- Cancel latch if ball moves this much farther from goal
+local AUTO_DIVE_REBOUND_AWAY_DOT = 0.05     -- Cancel if ball velocity isn't meaningfully heading toward goal
+local AUTO_DIVE_PULLBACK_GRACE = 0.10       -- Brief grace after burst before pullback cancels dive
 
 -- Tuning (Fast / Strong incoming shots)
 local AUTO_DIVE_FAST_BALL_SPEED = 65
@@ -1822,7 +1829,7 @@ local function GetNearestGoalCenter(fromPos, goalBoxes)
 	return bestPos, bestDist
 end
 
-local function IsReboundingAwayFromGoal(ballPart, goalBoxes, initialGoalPos, initialGoalDist)
+local function IsReboundingAwayFromGoal(ballPart, goalBoxes, initialGoalPos, initialGoalDist, lastGoalDist)
 	if #goalBoxes == 0 then
 		return false
 	end
@@ -1838,12 +1845,17 @@ local function IsReboundingAwayFromGoal(ballPart, goalBoxes, initialGoalPos, ini
 		return false
 	end
 
-	-- If the ball bounced off the post and is now farther from the goal than when we started
+	-- Ball moved farther from the goal than when the dive started
 	if initialGoalDist < math.huge and nearestDist > initialGoalDist + AUTO_DIVE_REBOUND_GOAL_MARGIN then
 		return true
 	end
 
-	-- Check velocity away from the locked goal (or nearest goal)
+	-- Fake kick / pullback: ball is actively backing away from the goal frame to frame
+	if lastGoalDist and lastGoalDist < math.huge and nearestDist > lastGoalDist + 1.25 then
+		return true
+	end
+
+	-- Velocity points away from (or sideways/back from) the locked goal
 	local refGoal = initialGoalPos or nearestPos
 	local toGoal = refGoal - ballPart.Position
 	if toGoal.Magnitude > 0.01 then
@@ -1860,7 +1872,7 @@ local function IntersectGoalPlane(p0, p1, box)
 	local lp0 = box.cframe:PointToObjectSpace(p0)
 	local lp1 = box.cframe:PointToObjectSpace(p1)
 	local dir = lp1 - lp0
-	local half = box.size * 0.5 + Vector3.new(0.4, 0.4, 0.4)
+	local half = box.size * 0.5 + AUTO_DIVE_GOAL_BOX_PAD
 
 	local tMin, tMax = 0, 1
 	local axes = {
@@ -1896,7 +1908,7 @@ local function GetPredictedIntercept(ballPart, root, goalBoxes)
 	local angVel = ballPart.AssemblyAngularVelocity
 	local speed = vel.Magnitude
 	if speed < 2 then
-		return pos, 0
+		return pos, 0, false
 	end
 
 	local gravScale = (type(GRAVITY_SCALE) == "number") and GRAVITY_SCALE or 0.45
@@ -1905,7 +1917,7 @@ local function GetPredictedIntercept(ballPart, root, goalBoxes)
 	goalBoxes = goalBoxes or GetAutoDiveGoalBoxes()
 
 	local dt = 0.03
-	local maxT = 0.70
+	local maxT = AUTO_DIVE_GOAL_SIM_TIME
 	local curPos = pos
 	local curVel = vel
 	local bestPos = pos
@@ -1922,7 +1934,7 @@ local function GetPredictedIntercept(ballPart, root, goalBoxes)
 		for _, box in ipairs(goalBoxes) do
 			local tHit, clampedPos = IntersectGoalPlane(curPos, nextPos, box)
 			if tHit and clampedPos then
-				return clampedPos, math.max(0.03, t - dt + tHit * dt)
+				return clampedPos, math.max(0.03, t - dt + tHit * dt), true
 			end
 		end
 
@@ -1937,7 +1949,19 @@ local function GetPredictedIntercept(ballPart, root, goalBoxes)
 		curVel = nextVel
 	end
 
-	return bestPos, bestT
+	return bestPos, bestT, false
+end
+
+local function IsBallHeadingForGoal(ballPart, root, goalBoxes)
+	if not AUTO_DIVE_REQUIRE_GOAL_TARGET then
+		return true
+	end
+	if #goalBoxes == 0 then
+		-- Fallback if Goals folder isn't present in a custom/test place
+		return true
+	end
+	local _, _, hitGoal = GetPredictedIntercept(ballPart, root, goalBoxes)
+	return hitGoal
 end
 
 local function ComputeLateralDiveDir(root, targetPos)
@@ -2035,6 +2059,7 @@ local function ResetAutoDiveState(cooldownUntil)
 	AutoDiveStartedAt = 0
 	AutoDiveInitialGoalDist = math.huge
 	AutoDiveInitialGoalCenter = nil
+	AutoDiveLastBallGoalDist = math.huge
 	AutoDiveDiveDir = Vector3.zero
 	if cooldownUntil then
 		AutoDiveReadyAt = cooldownUntil
@@ -2095,20 +2120,30 @@ local function StartAutoDive()
 
 			if now < AutoDiveActiveUntil then
 				local goalBoxes = GetAutoDiveGoalBoxes()
-				local canTrackBall = livePart and livePart.Parent
-					and not IsReboundingAwayFromGoal(livePart, goalBoxes, AutoDiveInitialGoalCenter, AutoDiveInitialGoalDist)
+				local elapsed = now - AutoDiveStartedAt
+				local movingAway = livePart and livePart.Parent
+					and IsReboundingAwayFromGoal(livePart, goalBoxes, AutoDiveInitialGoalCenter, AutoDiveInitialGoalDist, AutoDiveLastBallGoalDist)
 
+				-- Stop diving/following right away if the ball is pulled back or rebounds away
+				if elapsed >= AUTO_DIVE_PULLBACK_GRACE and (not livePart or not livePart.Parent or movingAway) then
+					ResetAutoDiveState(now + GetActiveDiveCooldown())
+					return
+				end
+
+				local canTrackBall = livePart and livePart.Parent and not movingAway
 				if canTrackBall then
+					local _, nearestGoalDist = GetNearestGoalCenter(livePart.Position, goalBoxes)
+					if nearestGoalDist < math.huge then
+						AutoDiveLastBallGoalDist = nearestGoalDist
+					end
 					AutoDiveBallPart = livePart
 					AutoDiveTarget = GetPredictedIntercept(livePart, root, goalBoxes)
 				else
-					-- Stop latching onto post rebounds moving back out from the goal
 					AutoDiveBallPart = nil
 				end
 
 				if AutoDiveTarget then
 					local diveDir = ComputeLateralDiveDir(root, AutoDiveTarget)
-					local elapsed = now - AutoDiveStartedAt
 					local finalTarget = AutoDiveTarget
 					if canTrackBall and elapsed >= AUTO_DIVE_BALL_LOCK_TIME then
 						local pushAlpha = math.clamp((elapsed - AUTO_DIVE_BALL_LOCK_TIME) / 0.25, 0, 1)
@@ -2130,7 +2165,7 @@ local function StartAutoDive()
 		if not football or not ballPart or not inWorkspace then return end
 
 		local goalBoxes = GetAutoDiveGoalBoxes()
-		if IsReboundingAwayFromGoal(ballPart, goalBoxes, nil, math.huge) then return end
+		if IsReboundingAwayFromGoal(ballPart, goalBoxes, nil, math.huge, nil) then return end
 
 		local vel = ballPart.AssemblyLinearVelocity
 		local speed = vel.Magnitude
@@ -2150,7 +2185,12 @@ local function StartAutoDive()
 		local approaching = vel:Dot(toPlayer.Unit) > speed * AUTO_DIVE_MIN_APPROACH
 		if not approaching then return end
 
-		local predicted, tHit = GetPredictedIntercept(ballPart, root, goalBoxes)
+		-- Only dive if the predicted ball trajectory actually enters a goal box
+		if not IsBallHeadingForGoal(ballPart, root, goalBoxes) then return end
+
+		local predicted, tHit, hitGoal = GetPredictedIntercept(ballPart, root, goalBoxes)
+		if AUTO_DIVE_REQUIRE_GOAL_TARGET and #goalBoxes > 0 and not hitGoal then return end
+
 		local distToIntercept = (predicted - root.Position).Magnitude
 
 		if distance <= activeTriggerRange and distToIntercept <= (isFastShot and 36 or 28) and tHit <= (isFastShot and 0.72 or 0.65) then
@@ -2168,6 +2208,7 @@ local function StartAutoDive()
 
 			AutoDiveInitialGoalCenter = goalCenter
 			AutoDiveInitialGoalDist = goalDist
+			AutoDiveLastBallGoalDist = goalDist
 			AutoDiveTarget = predicted
 			AutoDiveBallPart = ballPart
 			AutoDiveBusy = true
