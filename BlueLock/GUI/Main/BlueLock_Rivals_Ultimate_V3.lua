@@ -1739,8 +1739,8 @@ local function IsLikelyJuke(ballPart, speed)
 		return true
 	end
 	for _, otherPlayer in ipairs(Players:GetPlayers()) do
-		if otherPlayer \~= Player and otherPlayer.Character then
-			local isEnemy = (not Player.Team or not otherPlayer.Team) or (Player.Team \~= otherPlayer.Team)
+		if otherPlayer ~= Player and otherPlayer.Character then
+			local isEnemy = (not Player.Team or not otherPlayer.Team) or (Player.Team ~= otherPlayer.Team)
 			if isEnemy then
 				local enemyRoot = otherPlayer.Character:FindFirstChild("HumanoidRootPart")
 				if enemyRoot and (enemyRoot.Position - ballPart.Position).Magnitude <= ANTI_JUKE_ENEMY_BALL_DIST then
@@ -2069,7 +2069,7 @@ local function GetEnemyWithBallNear(root, maxRange)
 	local myTeam = Player.Team
 	if not myTeam then return nil, nil end
 	for _, other in ipairs(Players:GetPlayers()) do
-		if other \~= Player and other.Team and other.Team \~= myTeam and other.Character then
+		if other ~= Player and other.Team and other.Team ~= myTeam and other.Character then
 			local char = other.Character
 			local hrp = char:FindFirstChild("HumanoidRootPart")
 			local hum = char:FindFirstChildOfClass("Humanoid")
@@ -2081,7 +2081,7 @@ local function GetEnemyWithBallNear(root, maxRange)
 					local values = Workspace:FindFirstChild(other.Name) and Workspace[other.Name]:FindFirstChild("Values")
 					local hasBallVal = values and values:FindFirstChild("HasBall")
 					local inPenalty = values and values:FindFirstChild("IsInPenalty")
-					local hasBall = (hasFootball \~= nil) or (hasBallVal and hasBallVal.Value == true)
+					local hasBall = (hasFootball ~= nil) or (hasBallVal and hasBallVal.Value == true)
 					local inBox = inPenalty and inPenalty.Value == true
 					if hasBall and inBox then
 						return other, hrp
@@ -2352,7 +2352,7 @@ local function StartAutoDive()
 			and distToIntercept <= (isFastShot and 36 or 28)
 			and tHit <= (isFastShot and 0.72 or 0.65) then
 
-			if humanoid.FloorMaterial \~= Enum.Material.Air then
+			if humanoid.FloorMaterial ~= Enum.Material.Air then
 				humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
 			end
 
