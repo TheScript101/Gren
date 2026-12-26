@@ -86,6 +86,7 @@ local HttpRequest =
     or http_request
     or (syn and syn.request)
 
+
 local function RequestGroq(input, key, instructions)
 
     if not HttpRequest then
@@ -96,7 +97,15 @@ local function RequestGroq(input, key, instructions)
         model = MODEL,
         instructions = instructions,
         input = input,
-        max_output_tokens = 180
+
+        -- More room for reasoning AND the final answer.
+        max_output_tokens = 600,
+
+        reasoning = {
+            effort = "low"
+        },
+
+        store = false
     }
 
     local success, response = pcall(function()
@@ -114,46 +123,123 @@ local function RequestGroq(input, key, instructions)
     end)
 
     if not success then
-        return nil, tostring(response)
+        return nil, "HTTP request failed: " .. tostring(response)
     end
 
     if not response then
-        return nil, "No HTTP response"
+        return nil, "No HTTP response received"
     end
 
     local status = response.StatusCode or response.Status
 
+    local rawBody = response.Body or ""
+
     if status ~= 200 then
         return nil, "HTTP " .. tostring(status)
+            .. ": " .. rawBody:sub(1, 500)
     end
 
     local decodeSuccess, decoded = pcall(function()
-        return HttpService:JSONDecode(response.Body)
+        return HttpService:JSONDecode(rawBody)
     end)
 
     if not decodeSuccess then
-        return nil, "Invalid JSON response"
+        return nil, "JSON decoding failed: " .. rawBody:sub(1, 500)
     end
 
     if decoded.error then
-        return nil, tostring(decoded.error.message or "Groq error")
+        return nil, "Groq error: "
+            .. tostring(decoded.error.message or "Unknown error")
     end
 
-    if decoded.output_text then
+    -- Check for an incomplete response.
+    if decoded.status == "incomplete" then
+        local reason = "Unknown reason"
+
+        if decoded.incomplete_details then
+            reason = tostring(
+                decoded.incomplete_details.reason or reason
+            )
+        end
+
+        return nil, "Response incomplete: " .. reason
+    end
+
+    -- Check convenience output field if provided.
+    if type(decoded.output_text) == "string"
+        and decoded.output_text ~= "" then
+
         return decoded.output_text
     end
 
-    for _, item in ipairs(decoded.output or {}) do
-        if item.type == "message" then
-            for _, content in ipairs(item.content or {}) do
-                if content.type == "output_text" then
-                    return content.text
+    -- Read the raw Responses API output array.
+    local collected = {}
+
+    if type(decoded.output) == "table" then
+
+        for _, item in ipairs(decoded.output) do
+
+            if type(item) == "table"
+                and item.type == "message"
+                and type(item.content) == "table" then
+
+                for _, content in ipairs(item.content) do
+
+                    if type(content) == "table" then
+
+                        if (
+                            content.type == "output_text"
+                            or content.type == "text"
+                        ) and type(content.text) == "string" then
+
+                            table.insert(collected, content.text)
+
+                        end
+
+                    end
                 end
             end
         end
     end
 
-    return nil, "No generated text found"
+    local finalText = table.concat(collected, "\n")
+
+    if finalText ~= "" then
+        return finalText
+    end
+
+    -- Detailed diagnostics.
+    local outputTypes = {}
+
+    for _, item in ipairs(decoded.output or {}) do
+        if type(item) == "table" then
+
+            local contentTypes = {}
+
+            for _, content in ipairs(item.content or {}) do
+                if type(content) == "table" then
+                    table.insert(
+                        contentTypes,
+                        tostring(content.type)
+                    )
+                end
+            end
+
+            table.insert(
+                outputTypes,
+                tostring(item.type)
+                    .. " [" .. table.concat(contentTypes, ", ") .. "]"
+            )
+        end
+    end
+
+    return nil,
+        "No text found. Status: "
+        .. tostring(decoded.status)
+        .. " | Output: "
+        .. table.concat(outputTypes, "; ")
+        .. " | Raw response: "
+        .. rawBody:sub(1, 700)
 end
 
 --========================================================
