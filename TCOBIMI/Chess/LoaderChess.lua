@@ -1,7 +1,7 @@
 --[[
 	WARNING: Heads up! This script has not been verified by ScriptBlox. Use at your own risk!
 ]]
-local url = "https://pastebin.com/raw/xDLRB5DP"
+local url = "https://raw.githubusercontent.com/TheScript101/Gren/refs/heads/main/TCOBIMI/Chess/Chess.lua"
 
 local ok, body = pcall(function()
 	return game:HttpGet(url)
