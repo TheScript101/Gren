@@ -4,7 +4,7 @@ local LocalPlayer = Players.LocalPlayer
 local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
 
 --// CONFIGURATION
-local BUILD_DELAY = 0.25 -- Updated per your request
+local BUILD_DELAY = 0.025 -- Updated per your request
 
 --// RELIABLE SYNCAPI DETECTION
 local function getSync()
