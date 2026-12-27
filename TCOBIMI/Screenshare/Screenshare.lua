@@ -385,7 +385,7 @@ local resizeBatch = {}
 local colorBatch = {}
 
 local completed = 0
-local CONCURRENT_BUILDS = 16
+local CONCURRENT_BUILDS = 64
 
 -- Prepare all pixel positions and listeners first
 for x = 1, SCREEN_WIDTH do
