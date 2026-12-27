@@ -210,7 +210,7 @@ local function getCharParts(c)
 	local head = c:FindFirstChild("Head")
 	local realParts = {}
 	for _, inst in ipairs(c:GetDescendants()) do
-		if inst:IsA("BasePart") and inst \~= hrp and inst.Name \~= "SCP096" and not inst:FindFirstAncestorOfClass("Tool") then
+		if inst:IsA("BasePart") and inst ~= hrp and inst.Name ~= "SCP096" and not inst:FindFirstAncestorOfClass("Tool") then
 			realParts[#realParts + 1] = inst
 		end
 	end
@@ -240,7 +240,7 @@ local function getF3XEndpoint(allowEquip)
 	if not t then return nil end
 	local c = getChar()
 	local hum = c and c:FindFirstChildOfClass("Humanoid")
-	if allowEquip and STATE.mustEquipTool and c and hum and t.Parent \~= c then
+	if allowEquip and STATE.mustEquipTool and c and hum and t.Parent ~= c then
 		local now = os.clock()
 		if now - STATE.lastEquipTry >= 0.4 then
 			STATE.lastEquipTry = now
@@ -300,7 +300,7 @@ local function createPartWithShape(ep, shape, cf)
 	if ok and typeof(p) == "Instance" and p:IsA("BasePart") then
 		return p, targetShape
 	end
-	if targetShape \~= "Normal" then
+	if targetShape ~= "Normal" then
 		STATE.unsupportedShapes[shape] = true
 		local ok2, p2 = pcall(function()
 			return ep:InvokeServer("CreatePart", "Normal", cf, workspace)
@@ -351,7 +351,7 @@ local function buildOrScan()
 
 	if not STATE.checkedBackpack then
 		STATE.checkedBackpack = true
-		if tool.Parent \~= c then
+		if tool.Parent ~= c then
 			local probeOk = false
 			local existing = nil
 			for _, p in pairs(byIdx) do
@@ -370,7 +370,7 @@ local function buildOrScan()
 				local ok, res = pcall(function()
 					return ep:InvokeServer("SyncColor", {{Part = existing, Color = existing.Color}})
 				end)
-				if ok and res \~= false then
+				if ok and res ~= false then
 					probeOk = true
 				end
 			else
@@ -393,7 +393,7 @@ local function buildOrScan()
 						hum:EquipTool(tool)
 					end)
 					local t0 = os.clock()
-					while tool.Parent \~= c and os.clock() - t0 < 2 do
+					while tool.Parent ~= c and os.clock() - t0 < 2 do
 						task.wait()
 					end
 				end
@@ -702,7 +702,7 @@ local function performAttack()
 	if hit and hit.Instance then
 		local model = hit.Instance:FindFirstAncestorOfClass("Model")
 		local hum = model and model:FindFirstChildOfClass("Humanoid")
-		if hum and model \~= getChar() and hum.Health > 0 then
+		if hum and model ~= getChar() and hum.Health > 0 then
 			targetModel = model
 			targetHum = hum
 		end
@@ -710,7 +710,7 @@ local function performAttack()
 
 	if not targetModel then
 		for _, p in ipairs(Players:GetPlayers()) do
-			if p \~= plr and p.Character then
+			if p ~= plr and p.Character then
 				local hum = p.Character:FindFirstChildOfClass("Humanoid")
 				local thrp = p.Character:FindFirstChild("HumanoidRootPart")
 				if hum and hum.Health > 0 and thrp then
@@ -850,7 +850,7 @@ local function cleanup()
 		if CTRL.savedJumpPower then
 			parts.hum.JumpPower = CTRL.savedJumpPower
 		end
-		if CTRL.savedAutoRotate \~= nil then
+		if CTRL.savedAutoRotate ~= nil then
 			parts.hum.AutoRotate = CTRL.savedAutoRotate
 		end
 	end
@@ -959,7 +959,7 @@ RunService:BindToRenderStep(RENDER_NAME, Enum.RenderPriority.Camera.Value + 2, f
 				STATE.inFlightBatches = math.max(0, STATE.inFlightBatches - 1)
 				for _, e in ipairs(moveItems) do
 					e.block.inTransit = false
-					if ok and res \~= false then
+					if ok and res ~= false then
 						e.block.serverCF = e.item.CFrame
 					end
 				end
