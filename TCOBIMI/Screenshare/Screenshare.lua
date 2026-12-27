@@ -10,7 +10,7 @@ local SCREEN_WIDTH = 64
 local SCREEN_HEIGHT = 36
 local PIXEL_SIZE = 0.45
 local PIXEL_DEPTH = 0.12
-local FPS_OPTIONS = {5, 8, 10}
+local FPS_OPTIONS = {5, 8, 10, 100}
 local fpsIndex = 1
 
 local screenParts = {}
@@ -363,105 +363,113 @@ local function buildScreen()
     local center = root.Position + forward * 22 + Vector3.new(0, 7, 0)
     screenOrigin = CFrame.lookAt(center, center + forward)
 
-    local createdParts = {}
-    local anchorBatch = {}
-    local collisionBatch = {}
-    local resizeBatch = {}
-    local colorBatch = {}
     local startedAt = os.clock()
     local total = SCREEN_WIDTH * SCREEN_HEIGHT
     local failed = 0
+    local createdParts = table.create(total)
 
-    statusText = "Building 0/" .. total
+    statusText = "Building line 0/" .. SCREEN_HEIGHT
     updateGui()
 
-    for index = 1, total do
+    for y = 1, SCREEN_HEIGHT do
         if not alive then
             building = false
             return
         end
 
-        local x = ((index - 1) % SCREEN_WIDTH) + 1
-        local y = math.floor((index - 1) / SCREEN_WIDTH) + 1
-        local offsetX = (x - (SCREEN_WIDTH + 1) / 2) * PIXEL_SIZE
-        local offsetY = ((SCREEN_HEIGHT + 1) / 2 - y) * PIXEL_SIZE
-        local cf = screenOrigin * CFrame.new(offsetX, offsetY, 0)
+        local lineParts = {}
+        local lineConnections = {}
+        local anchorBatch = {}
+        local collisionBatch = {}
+        local resizeBatch = {}
+        local colorBatch = {}
 
-        local addedPart
-        local addedConnection = workspace.DescendantAdded:Connect(function(object)
-            if object:IsA("BasePart") then
-                local ok, position = pcall(function()
-                    return object.Position
-                end)
-                if ok and (position - cf.Position).Magnitude < 0.2 then
-                    addedPart = object
+        for x = 1, SCREEN_WIDTH do
+            local index = (y - 1) * SCREEN_WIDTH + x
+            local offsetX = (x - (SCREEN_WIDTH + 1) / 2) * PIXEL_SIZE
+            local offsetY = ((SCREEN_HEIGHT + 1) / 2 - y) * PIXEL_SIZE
+            local cf = screenOrigin * CFrame.new(offsetX, offsetY, 0)
+
+            local capturedPart
+            local connection = workspace.DescendantAdded:Connect(function(object)
+                if object:IsA("BasePart") then
+                    local ok, position = pcall(function()
+                        return object.Position
+                    end)
+                    if ok and (position - cf.Position).Magnitude < 0.2 then
+                        capturedPart = object
+                    end
+                end
+            end)
+            lineConnections[#lineConnections + 1] = connection
+
+            local _, result = callF3X("CreatePart", "Normal", cf, workspace)
+            local part
+
+            if typeof(result) == "Instance" and result:IsA("BasePart") then
+                part = result
+            elseif type(result) == "table" then
+                for _, value in pairs(result) do
+                    if typeof(value) == "Instance" and value:IsA("BasePart") then
+                        part = value
+                        break
+                    end
                 end
             end
-        end)
 
-        local ok, result = callF3X("CreatePart", "Normal", cf, workspace)
-
-        local part
-        if typeof(result) == "Instance" and result:IsA("BasePart") then
-            part = result
-        elseif type(result) == "table" then
-            for _, value in pairs(result) do
-                if typeof(value) == "Instance" and value:IsA("BasePart") then
-                    part = value
-                    break
-                end
-            end
-        end
-
-        if not part then
-            local waitStarted = os.clock()
-            while not addedPart and os.clock() - waitStarted < 0.01 do
-                task.wait()
-            end
-            part = addedPart
-        end
-        addedConnection:Disconnect()
-
-        if part then
-            part.Name = "PhoneScreenPixel_" .. index
-            createdParts[#createdParts + 1] = part
-            anchorBatch[#anchorBatch + 1] = {Part = part, Anchored = true}
-            collisionBatch[#collisionBatch + 1] = {Part = part, CanCollide = false}
-            resizeBatch[#resizeBatch + 1] = {
+            lineParts[x] = {
+                Index = index,
                 Part = part,
-                Size = Vector3.new(PIXEL_SIZE, PIXEL_SIZE, PIXEL_DEPTH),
+                Captured = function()
+                    return capturedPart
+                end,
                 CFrame = cf
             }
-            colorBatch[#colorBatch + 1] = {
-                Part = part,
-                Color = Color3.new(0, 0, 0),
-                UnionColoring = true
-            }
-        else
-            failed += 1
         end
 
-        if index % 24 == 0 then
-            statusText = string.format("Building %d/%d | Created %d", index, total, #createdParts)
-            updateGui()
+        task.wait(0.1)
+
+        for _, connection in ipairs(lineConnections) do
+            connection:Disconnect()
         end
+
+        for x = 1, SCREEN_WIDTH do
+            local entry = lineParts[x]
+            local part = entry.Part or entry.Captured()
+
+            if part then
+                part.Name = "PhoneScreenPixel_" .. entry.Index
+                createdParts[#createdParts + 1] = part
+                anchorBatch[#anchorBatch + 1] = {Part = part, Anchored = true}
+                collisionBatch[#collisionBatch + 1] = {Part = part, CanCollide = false}
+                resizeBatch[#resizeBatch + 1] = {
+                    Part = part,
+                    Size = Vector3.new(PIXEL_SIZE, PIXEL_SIZE, PIXEL_DEPTH),
+                    CFrame = entry.CFrame
+                }
+                colorBatch[#colorBatch + 1] = {
+                    Part = part,
+                    Color = Color3.new(0, 0, 0),
+                    UnionColoring = true
+                }
+            else
+                failed += 1
+            end
+        end
+
+        if #anchorBatch > 0 then
+            callF3X("SyncAnchor", anchorBatch)
+            callF3X("SyncCollision", collisionBatch)
+            callF3X("SyncResize", resizeBatch)
+            callF3X("SyncColor", colorBatch)
+        end
+
+        screenParts = createdParts
+        statusText = string.format("Building line %d/%d | %d/%d pixels", y, SCREEN_HEIGHT, #screenParts, total)
+        updateGui()
     end
 
     screenParts = createdParts
-
-    local function syncBatch(mode, items)
-        if #items == 0 then
-            return
-        end
-        local ok = callF3X(mode, items)
-        return ok
-    end
-
-    syncBatch("SyncAnchor", anchorBatch)
-    syncBatch("SyncCollision", collisionBatch)
-    syncBatch("SyncResize", resizeBatch)
-    syncBatch("SyncColor", colorBatch)
-
     screenBuilt = #screenParts == total
     building = false
 
@@ -534,9 +542,9 @@ local function updatePixels(data)
     end
 
     if #colorChanges > 0 then
-        for first = 1, #colorChanges, 100 do
+        for first = 1, #colorChanges, 576 do
             local batch = {}
-            for i = first, math.min(first + 99, #colorChanges) do
+            for i = first, math.min(first + 575, #colorChanges) do
                 batch[#batch + 1] = colorChanges[i]
             end
             callF3X("SyncColor", batch)
@@ -590,7 +598,7 @@ task.spawn(function()
                 task.wait(math.max(0, interval - (os.clock() - started)))
             end
         else
-            task.wait(0.1)
+            task.wait(0)
         end
     end
 end)
