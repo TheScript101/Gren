@@ -321,10 +321,9 @@ local function removeScreen()
     updateGui()
 end
 
+
 local function buildScreen()
-    if building then
-        return
-    end
+    if building then return end
 
     building = true
     running = false
@@ -332,6 +331,7 @@ local function buildScreen()
     updateGui()
 
     syncEndpoint = findF3XEndpoint()
+
     if not syncEndpoint then
         statusText = "Equip F3X first!"
         building = false
@@ -341,6 +341,7 @@ local function buildScreen()
 
     local character = player.Character
     local root = character and character:FindFirstChild("HumanoidRootPart")
+
     if not root then
         statusText = "Character not ready"
         building = false
@@ -353,7 +354,12 @@ local function buildScreen()
         building = true
     end
 
-    local forward = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+    local forward = Vector3.new(
+        root.CFrame.LookVector.X,
+        0,
+        root.CFrame.LookVector.Z
+    )
+
     if forward.Magnitude < 0.01 then
         forward = Vector3.new(0, 0, -1)
     else
@@ -365,122 +371,199 @@ local function buildScreen()
 
     local startedAt = os.clock()
     local total = SCREEN_WIDTH * SCREEN_HEIGHT
-    local failed = 0
+
+    -- GLOBAL BUILD SETTINGS
+    local CONCURRENT_BUILDS = 64
+
+    local entries = table.create(total)
     local createdParts = table.create(total)
 
-    statusText = "Building line 0/" .. SCREEN_HEIGHT
+    local completed = 0
+    local createdCount = 0
+    local failed = 0
+
+    statusText = "Preparing " .. total .. " pixels..."
     updateGui()
 
+    -- PREPARE EVERY PIXEL BEFORE BUILDING
+    for y = 1, SCREEN_HEIGHT do
+        for x = 1, SCREEN_WIDTH do
+            local index = (y - 1) * SCREEN_WIDTH + x
+
+            local offsetX =
+                (x - (SCREEN_WIDTH + 1) / 2) * PIXEL_SIZE
+
+            local offsetY =
+                ((SCREEN_HEIGHT + 1) / 2 - y) * PIXEL_SIZE
+
+            local cf = screenOrigin * CFrame.new(offsetX, offsetY, 0)
+
+            entries[index] = {
+                Index = index,
+                CFrame = cf,
+                Part = nil,
+                CapturedPart = nil
+            }
+        end
+    end
+
+    -- ONE LISTENER FOR THE ENTIRE SCREEN
+    local captureConnection
+
+    captureConnection = workspace.DescendantAdded:Connect(function(object)
+        if not object:IsA("BasePart") then
+            return
+        end
+
+        local localPosition =
+            screenOrigin:PointToObjectSpace(object.Position)
+
+        local x = math.floor(
+            localPosition.X / PIXEL_SIZE
+            + (SCREEN_WIDTH + 1) / 2 + 0.5
+        )
+
+        local y = math.floor(
+            (SCREEN_HEIGHT + 1) / 2
+            - localPosition.Y / PIXEL_SIZE + 0.5
+        )
+
+        if x < 1 or x > SCREEN_WIDTH
+            or y < 1 or y > SCREEN_HEIGHT then
+            return
+        end
+
+        local index = (y - 1) * SCREEN_WIDTH + x
+        local entry = entries[index]
+
+        if entry and not entry.Part and not entry.CapturedPart then
+            if (object.Position - entry.CFrame.Position).Magnitude < 0.2 then
+                entry.CapturedPart = object
+            end
+        end
+    end)
+
+    -- GLOBAL CONCURRENT WORKER POOL
+    -- Workers continue across ALL rows without restarting.
+
+    statusText = "Building all pixels concurrently..."
+    updateGui()
+
+    for worker = 1, CONCURRENT_BUILDS do
+        task.spawn(function()
+
+            for index = worker, total, CONCURRENT_BUILDS do
+                if not alive then
+                    break
+                end
+
+                local entry = entries[index]
+
+                local _, result = callF3X(
+                    "CreatePart",
+                    "Normal",
+                    entry.CFrame,
+                    workspace
+                )
+
+                local part
+
+                if typeof(result) == "Instance"
+                    and result:IsA("BasePart") then
+
+                    part = result
+
+                elseif type(result) == "table" then
+
+                    for _, value in pairs(result) do
+                        if typeof(value) == "Instance"
+                            and value:IsA("BasePart") then
+
+                            part = value
+                            break
+                        end
+                    end
+                end
+
+                entry.Part = part or entry.CapturedPart
+
+                completed += 1
+            end
+        end)
+    end
+
+    -- WAIT FOR THE ENTIRE SCREEN, NOT INDIVIDUAL ROWS
+    while completed < total and alive do
+        statusText = string.format(
+            "Concurrent building: %d/%d",
+            completed,
+            total
+        )
+        updateGui()
+
+        task.wait(0.05)
+    end
+
+    if not alive then
+        if captureConnection then
+            captureConnection:Disconnect()
+        end
+
+        building = false
+        return
+    end
+
+    -- Allow remaining replicated parts to arrive
+    task.wait(0.2)
+
+    if captureConnection then
+        captureConnection:Disconnect()
+    end
+
+    -- CONFIGURE PIXELS AFTER ALL CREATION REQUESTS FINISH
     for y = 1, SCREEN_HEIGHT do
         if not alive then
             building = false
             return
         end
 
-local lineParts = {}
-local lineConnections = {}
-local anchorBatch = {}
-local collisionBatch = {}
-local resizeBatch = {}
-local colorBatch = {}
-
-local completed = 0
-local CONCURRENT_BUILDS = 64
-
--- Prepare all pixel positions and listeners first
-for x = 1, SCREEN_WIDTH do
-    local index = (y - 1) * SCREEN_WIDTH + x
-
-    local offsetX = (x - (SCREEN_WIDTH + 1) / 2) * PIXEL_SIZE
-    local offsetY = ((SCREEN_HEIGHT + 1) / 2 - y) * PIXEL_SIZE
-
-    local cf = screenOrigin * CFrame.new(offsetX, offsetY, 0)
-
-    local capturedPart
-
-    local connection = workspace.DescendantAdded:Connect(function(object)
-        if object:IsA("BasePart") then
-            local ok, position = pcall(function()
-                return object.Position
-            end)
-
-            if ok and (position - cf.Position).Magnitude < 0.2 then
-                capturedPart = object
-            end
-        end
-    end)
-
-    lineConnections[#lineConnections + 1] = connection
-
-    lineParts[x] = {
-        Index = index,
-        Part = nil,
-        Captured = function()
-            return capturedPart
-        end,
-        CFrame = cf
-    }
-end
-
--- Create pixels concurrently
-for worker = 1, CONCURRENT_BUILDS do
-    task.spawn(function()
-        for x = worker, SCREEN_WIDTH, CONCURRENT_BUILDS do
-            local entry = lineParts[x]
-
-            local _, result = callF3X(
-                "CreatePart",
-                "Normal",
-                entry.CFrame,
-                workspace
-            )
-
-            local part
-
-            if typeof(result) == "Instance" and result:IsA("BasePart") then
-                part = result
-
-            elseif type(result) == "table" then
-                for _, value in pairs(result) do
-                    if typeof(value) == "Instance" and value:IsA("BasePart") then
-                        part = value
-                        break
-                    end
-                end
-            end
-
-            entry.Part = part
-            completed += 1
-        end
-    end)
-end
-
--- Wait for all requests in this row
-while completed < SCREEN_WIDTH do
-    task.wait()
-end
-
--- Allow replicated parts to arrive
-task.wait(0.05)
-
-        for _, connection in ipairs(lineConnections) do
-            connection:Disconnect()
-        end
+        local anchorBatch = {}
+        local collisionBatch = {}
+        local resizeBatch = {}
+        local colorBatch = {}
 
         for x = 1, SCREEN_WIDTH do
-            local entry = lineParts[x]
-            local part = entry.Part or entry.Captured()
+            local index = (y - 1) * SCREEN_WIDTH + x
+            local entry = entries[index]
 
-            if part then
-                part.Name = "PhoneScreenPixel_" .. entry.Index
-                createdParts[#createdParts + 1] = part
-                anchorBatch[#anchorBatch + 1] = {Part = part, Anchored = true}
-                collisionBatch[#collisionBatch + 1] = {Part = part, CanCollide = false}
+            local part = entry.Part or entry.CapturedPart
+
+            if part and part.Parent then
+                part.Name = "PhoneScreenPixel_" .. index
+
+                createdParts[index] = part
+                createdCount += 1
+
+                anchorBatch[#anchorBatch + 1] = {
+                    Part = part,
+                    Anchored = true
+                }
+
+                collisionBatch[#collisionBatch + 1] = {
+                    Part = part,
+                    CanCollide = false
+                }
+
                 resizeBatch[#resizeBatch + 1] = {
                     Part = part,
-                    Size = Vector3.new(PIXEL_SIZE, PIXEL_SIZE, PIXEL_DEPTH),
+                    Size = Vector3.new(
+                        PIXEL_SIZE,
+                        PIXEL_SIZE,
+                        PIXEL_DEPTH
+                    ),
                     CFrame = entry.CFrame
                 }
+
                 colorBatch[#colorBatch + 1] = {
                     Part = part,
                     Color = Color3.new(0, 0, 0),
@@ -499,18 +582,36 @@ task.wait(0.05)
         end
 
         screenParts = createdParts
-        statusText = string.format("Building line %d/%d | %d/%d pixels", y, SCREEN_HEIGHT, #screenParts, total)
+
+        statusText = string.format(
+            "Configuring row %d/%d | %d/%d pixels",
+            y,
+            SCREEN_HEIGHT,
+            createdCount,
+            total
+        )
+
         updateGui()
     end
 
     screenParts = createdParts
-    screenBuilt = #screenParts == total
+
+    screenBuilt = createdCount == total
     building = false
 
     if screenBuilt then
-        statusText = string.format("Built %d pixels in %.1fs", #screenParts, os.clock() - startedAt)
+        statusText = string.format(
+            "Built %d pixels in %.1fs",
+            createdCount,
+            os.clock() - startedAt
+        )
     else
-        statusText = string.format("Partial build: %d/%d | %d failed", #screenParts, total, failed)
+        statusText = string.format(
+            "Partial build: %d/%d | %d failed",
+            createdCount,
+            total,
+            failed
+        )
     end
 
     updateGui()
