@@ -377,37 +377,69 @@ local function buildScreen()
             return
         end
 
-        local lineParts = {}
-        local lineConnections = {}
-        local anchorBatch = {}
-        local collisionBatch = {}
-        local resizeBatch = {}
-        local colorBatch = {}
+local lineParts = {}
+local lineConnections = {}
+local anchorBatch = {}
+local collisionBatch = {}
+local resizeBatch = {}
+local colorBatch = {}
 
-        for x = 1, SCREEN_WIDTH do
-            local index = (y - 1) * SCREEN_WIDTH + x
-            local offsetX = (x - (SCREEN_WIDTH + 1) / 2) * PIXEL_SIZE
-            local offsetY = ((SCREEN_HEIGHT + 1) / 2 - y) * PIXEL_SIZE
-            local cf = screenOrigin * CFrame.new(offsetX, offsetY, 0)
+local completed = 0
+local CONCURRENT_BUILDS = 16
 
-            local capturedPart
-            local connection = workspace.DescendantAdded:Connect(function(object)
-                if object:IsA("BasePart") then
-                    local ok, position = pcall(function()
-                        return object.Position
-                    end)
-                    if ok and (position - cf.Position).Magnitude < 0.2 then
-                        capturedPart = object
-                    end
-                end
+-- Prepare all pixel positions and listeners first
+for x = 1, SCREEN_WIDTH do
+    local index = (y - 1) * SCREEN_WIDTH + x
+
+    local offsetX = (x - (SCREEN_WIDTH + 1) / 2) * PIXEL_SIZE
+    local offsetY = ((SCREEN_HEIGHT + 1) / 2 - y) * PIXEL_SIZE
+
+    local cf = screenOrigin * CFrame.new(offsetX, offsetY, 0)
+
+    local capturedPart
+
+    local connection = workspace.DescendantAdded:Connect(function(object)
+        if object:IsA("BasePart") then
+            local ok, position = pcall(function()
+                return object.Position
             end)
-            lineConnections[#lineConnections + 1] = connection
 
-            local _, result = callF3X("CreatePart", "Normal", cf, workspace)
+            if ok and (position - cf.Position).Magnitude < 0.2 then
+                capturedPart = object
+            end
+        end
+    end)
+
+    lineConnections[#lineConnections + 1] = connection
+
+    lineParts[x] = {
+        Index = index,
+        Part = nil,
+        Captured = function()
+            return capturedPart
+        end,
+        CFrame = cf
+    }
+end
+
+-- Create pixels concurrently
+for worker = 1, CONCURRENT_BUILDS do
+    task.spawn(function()
+        for x = worker, SCREEN_WIDTH, CONCURRENT_BUILDS do
+            local entry = lineParts[x]
+
+            local _, result = callF3X(
+                "CreatePart",
+                "Normal",
+                entry.CFrame,
+                workspace
+            )
+
             local part
 
             if typeof(result) == "Instance" and result:IsA("BasePart") then
                 part = result
+
             elseif type(result) == "table" then
                 for _, value in pairs(result) do
                     if typeof(value) == "Instance" and value:IsA("BasePart") then
@@ -417,17 +449,19 @@ local function buildScreen()
                 end
             end
 
-            lineParts[x] = {
-                Index = index,
-                Part = part,
-                Captured = function()
-                    return capturedPart
-                end,
-                CFrame = cf
-            }
+            entry.Part = part
+            completed += 1
         end
+    end)
+end
 
-        task.wait(0.1)
+-- Wait for all requests in this row
+while completed < SCREEN_WIDTH do
+    task.wait()
+end
+
+-- Allow replicated parts to arrive
+task.wait(0.05)
 
         for _, connection in ipairs(lineConnections) do
             connection:Disconnect()
