@@ -5,7 +5,7 @@ if getgenv and getgenv()._F3XPhoneScreenCleanup then
     pcall(getgenv()._F3XPhoneScreenCleanup)
 end
 
-local STREAM_URL = "http://192.168.1.6:8765/frame"
+local STREAM_URL = "http://192.168.1.6:8765/frame?w=128&h=64"
 local SCREEN_WIDTH = 128
 local SCREEN_HEIGHT = 64
 local PIXEL_SIZE = 0.45
