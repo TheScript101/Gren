@@ -27,10 +27,11 @@ local aimBasedEnabled = false -- NEW: Aim-based locking using screen-center proj
 local predictionEnabled = false -- NEW: Prediction on/off
 
 -- UI
-local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "LockModeSelectorGui"
 screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 999999
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
 screenGui.Parent = PlayerGui
 
 local panel = Instance.new("Frame", screenGui)
@@ -437,7 +438,65 @@ alwaysCamBtn.MouseButton1Click:Connect(function() setMode("AlwaysCam") end)
 toggleCamBtn.MouseButton1Click:Connect(function() setMode("ToggleCam") end)
 alwaysSmoothBtn.MouseButton1Click:Connect(function() setMode("AlwaysSmooth") end)
 smoothCamBtn.MouseButton1Click:Connect(function() setMode("SmoothCam") end)
-lockToggle.MouseButton1Click:Connect(function() setLocking(not Locking) end)
+-- Draggable Lock ON/OFF button (PC + Mobile)
+local draggingLock = false
+local dragMoved = false
+local dragStart = nil
+local startPosition = nil
+local dragInput = nil
+
+lockToggle.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+
+        draggingLock = true
+        dragMoved = false
+        dragStart = input.Position
+        startPosition = lockToggle.Position
+
+        if input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if not draggingLock then return end
+
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+    or input == dragInput then
+
+        local delta = input.Position - dragStart
+
+        if delta.Magnitude > 5 then
+            dragMoved = true
+        end
+
+        lockToggle.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        draggingLock = false
+        dragInput = nil
+    end
+end)
+
+lockToggle.MouseButton1Click:Connect(function()
+    if dragMoved then
+        dragMoved = false
+        return
+    end
+
+    setLocking(not Locking)
+end)
 
 -- AimHead button toggle (unchanged behavior)
 aimHeadBtn.MouseButton1Click:Connect(function()
