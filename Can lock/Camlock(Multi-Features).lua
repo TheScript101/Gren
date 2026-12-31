@@ -27,6 +27,7 @@ local aimBasedEnabled = false -- NEW: Aim-based locking using screen-center proj
 local predictionEnabled = false -- NEW: Prediction on/off
 
 -- UI
+local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "LockModeSelectorGui"
 screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = true
